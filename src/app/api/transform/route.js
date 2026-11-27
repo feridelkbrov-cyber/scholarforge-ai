@@ -40,9 +40,10 @@ YALNIZ bu JSON formatında cavab ver:
   }
 }`;
 
+    // Ən sürətli cavab verən model 1-ci sıradadır ki, Vercel 10 saniyə limitini aşmasın
     const models = [
-      "gemini-3.8-flash",
       "gemini-3.8-flash-lite-preview",
+      "gemini-3.8-flash",
       "gemini-3.1-pro-preview",
     ];
 
@@ -66,7 +67,7 @@ YALNIZ bu JSON formatında cavab ver:
     }
 
     if (!result) {
-      throw lastError || new Error("Bütün modellər hazırda məşğuldur, bir az sonra yoxlayın.");
+      throw lastError || new Error("Modellər hazırda məşğuldur, bir az sonra yoxlayın.");
     }
 
     const parsedData = JSON.parse(result.response.text());
