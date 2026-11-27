@@ -14,18 +14,9 @@ export async function POST(req) {
       );
     }
 
-    if (!process.env.GEMINI_API_KEY) {
-      return NextResponse.json(
-        { error: "Vercel Environment Variables bölməsində GEMINI_API_KEY tapılmadı." },
-        { status: 500 }
-      );
-    }
-
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-
     const systemPrompt = `Sən Q1/Q2 elmi jurnal redaktoru və akademik tərcüməçisən.
 Mətni MÜTLƏQ "${language}" dilinə tərcümə et və "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
-AI şablon sözləri işlətmə, cümlə uzunluqlarını dəyiş (Burstiness). Faizləri 0-100 arası tam ədəd yaz.
+AI şablon sözləri işlətmə ("Furthermore", "Moreover", "Delve into", "Crucial", "In conclusion"), cümlə uzunluqlarını dəyiş (Burstiness). Faizləri 0-100 arası tam ədəd yaz.
 YALNIZ bu JSON formatında cavab ver:
 {
   "transformedText": "100% ${language} dilində tərcümə edilmiş akademik mətn",
@@ -40,38 +31,72 @@ YALNIZ bu JSON formatında cavab ver:
   }
 }`;
 
-    // Ən sürətli cavab verən model 1-ci sıradadır ki, Vercel 10 saniyə limitini aşmasın
-    const models = [
-      "gemini-3.8-flash-lite-preview",
-      "gemini-3.8-flash",
-      "gemini-3.1-pro-preview",
-    ];
-
-    let result = null;
     let lastError = null;
 
-    for (const modelName of models) {
+    // 1. SÜRƏTLİ MÜHƏRRİK: GROQ (Llama 3.3 70B)
+    if (process.env.GROQ_API_KEY) {
       try {
-        const model = genAI.getGenerativeModel({
-          model: modelName,
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.7,
+        const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
+            "Content-Type": "application/json",
           },
+          body: JSON.stringify({
+            model: "llama-3.3-70b-versatile",
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: text },
+            ],
+            temperature: 0.7,
+            response_format: { type: "json_object" },
+          }),
         });
-        result = await model.generateContent([systemPrompt, text]);
-        if (result) break;
+
+        if (groqRes.ok) {
+          const groqData = await groqRes.json();
+          const content = groqData.choices?.[0]?.message?.content;
+          if (content) {
+            return NextResponse.json(JSON.parse(content));
+          }
+        } else {
+          const errText = await groqRes.text();
+          lastError = new Error(`Groq xətası: ${errText}`);
+        }
       } catch (err) {
         lastError = err;
       }
     }
 
-    if (!result) {
-      throw lastError || new Error("Modellər hazırda məşğuldur, bir az sonra yoxlayın.");
+    // 2. EHTİYAT MÜHƏRRİK: AKTUAL GEMINI MODELLƏRİ
+    if (process.env.GEMINI_API_KEY) {
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const geminiModels = [
+        "gemini-3.8-flash-lite-preview",
+        "gemini-3.8-flash",
+        "gemini-3.1-pro-preview",
+      ];
+
+      for (const modelName of geminiModels) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: modelName,
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.7,
+            },
+          });
+          const result = await model.generateContent([systemPrompt, text]);
+          if (result) {
+            return NextResponse.json(JSON.parse(result.response.text()));
+          }
+        } catch (err) {
+          lastError = err;
+        }
+      }
     }
 
-    const parsedData = JSON.parse(result.response.text());
-    return NextResponse.json(parsedData);
+    throw lastError || new Error("AI açarı tapılmadı və ya modellər məşğuldur.");
   } catch (error) {
     return NextResponse.json(
       { error: `Xəta: ${error.message || "Naməlum server xətası"}` },
