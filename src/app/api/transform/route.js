@@ -40,12 +40,10 @@ YALNIZ bu JSON formatında cavab ver:
   }
 }`;
 
-    // Google AI Studio-dakı bütün aktiv modellər (biri 503 versə dərhal digərinə keçir)
     const models = [
       "gemini-3.8-flash",
       "gemini-3.8-flash-lite-preview",
-      "gemini-2.5-flash-lite",
-      "gemini-2.5-pro",
+      "gemini-3.1-pro-preview",
     ];
 
     let result = null;
