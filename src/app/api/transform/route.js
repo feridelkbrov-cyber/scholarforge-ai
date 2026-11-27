@@ -1,7 +1,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { NextResponse } from "next/server";
 
-export const maxDuration = 60; // Vercel zaman aşımını 60 saniyeye çıkarır
+export const maxDuration = 60;
 
 export async function POST(req) {
   try {
@@ -23,7 +23,7 @@ export async function POST(req) {
 
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       generationConfig: {
         responseMimeType: "application/json",
         temperature: 0.75,
@@ -72,4 +72,3 @@ Cavabı YALNIZ bu JSON formatında qaytar:
     );
   }
 }
-
