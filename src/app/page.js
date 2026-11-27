@@ -36,18 +36,17 @@ export default function ScholarForgePage() {
     return val <= 1 ? Math.round(val * 100) : Math.round(val);
   };
 
-  // Uzun metinleri Vercel 10 saniye sınırına takılmaması için ~2500 karakterlik parçalara böler
-  const splitIntoChunks = (text, maxChars = 2500) => {
-    const paragraphs = text.split(/\n+/);
+  const splitIntoChunks = (text, maxChars = 1200) => {
+    const sentences = text.split(/(?<=[.!?])\s+/);
     const chunks = [];
     let current = "";
 
-    for (const p of paragraphs) {
-      if ((current + "\n" + p).length > maxChars && current.trim().length > 0) {
+    for (const s of sentences) {
+      if ((current + " " + s).length > maxChars && current.trim().length > 0) {
         chunks.push(current.trim());
-        current = p;
+        current = s;
       } else {
-        current += (current ? "\n\n" : "") + p;
+        current += (current ? " " : "") + s;
       }
     }
     if (current.trim()) chunks.push(current.trim());
@@ -87,7 +86,7 @@ export default function ScholarForgePage() {
     setLoading(true);
     setResult(null);
 
-    const chunks = splitIntoChunks(inputText, 2500);
+    const chunks = splitIntoChunks(inputText, 1200);
     let combinedText = [];
     let combinedRefs = [];
     let combinedLatex = [];
@@ -96,11 +95,7 @@ export default function ScholarForgePage() {
 
     try {
       for (let i = 0; i < chunks.length; i++) {
-        setProgressText(
-          chunks.length > 1
-            ? `Hissə ${i + 1} / ${chunks.length} tərcümə edilir...`
-            : "Tərcümə edilir və jurnal standartına salınır..."
-        );
+        setProgressText(`Hissə ${i + 1} / ${chunks.length} emal edilir...`);
 
         const res = await fetch("/api/transform", {
           method: "POST",
@@ -114,13 +109,17 @@ export default function ScholarForgePage() {
           }),
         });
 
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || `Server xətası (Kod: ${res.status})`);
+        const rawText = await res.text();
+        let data;
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error(`Vercel vaxt aşımı (Status ${res.status}). Daha qısa mətn yoxlayın.`);
         }
 
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
+        if (!res.ok || data.error) {
+          throw new Error(data.error || `Server xətası: ${res.status}`);
+        }
 
         combinedText.push(data.transformedText);
         if (Array.isArray(data.references)) combinedRefs.push(...data.references);
@@ -132,12 +131,12 @@ export default function ScholarForgePage() {
       setResult({
         transformedText: combinedText.join("\n\n"),
         references: [...new Set(combinedRefs)],
-        latexCode: combinedLatex.join("\n\n% --- Növbəti Bölmə ---\n\n"),
+        latexCode: combinedLatex.join("\n\n"),
         bibtex: combinedBibtex.join("\n\n"),
         audit: lastAudit,
       });
     } catch (err) {
-      alert(err.message || "Serverlə əlaqə xətası.");
+      alert(err.message);
     } finally {
       setLoading(false);
       setProgressText("");
@@ -222,31 +221,27 @@ export default function ScholarForgePage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 font-sans">
-      <div className="max-w-7xl mx-auto">
-        <header className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-800 pb-6 mb-8 gap-4">
+    <div style={{ backgroundColor: "#020617", color: "#f1f5f9", minHeight: "100vh", padding: "20px", fontFamily: "sans-serif" }}>
+      <div style={{ maxWidth: "1100px", margin: "0 auto" }}>
+        <header style={{ borderBottom: "1px solid #1e293b", paddingBottom: "16px", marginBottom: "24px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
           <div>
-            <h1 className="text-2xl md:text-3xl font-bold bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">
+            <h1 style={{ fontSize: "24px", fontWeight: "bold", color: "#818cf8", margin: 0 }}>
               ScholarForge AI — Q1/Q2 Akademik Redaktor
             </h1>
-            <p className="text-slate-400 text-sm mt-1">
+            <p style={{ color: "#94a3b8", fontSize: "13px", marginTop: "4px" }}>
               Məqalə və dissertasiyaların jurnal standartlarına çevrilməsi və Anti-AI insan üslubu mühərriki
             </p>
           </div>
-          <div className="flex items-center gap-2 bg-emerald-950/50 border border-emerald-700/50 px-3 py-1.5 rounded-full text-emerald-300 text-xs w-fit">
-            <ShieldCheck className="w-4 h-4" />
+          <div style={{ backgroundColor: "#064e3b", border: "1px solid #059669", padding: "6px 12px", borderRadius: "999px", color: "#6ee7b7", fontSize: "12px", display: "flex", alignItems: "center", gap: "6px" }}>
+            <ShieldCheck size={16} />
             <span>Anti-AI Burstiness Aktivdir</span>
           </div>
         </header>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 bg-slate-900/70 p-4 rounded-xl border border-slate-800">
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px", marginBottom: "20px", backgroundColor: "#0f172a", padding: "16px", borderRadius: "12px", border: "1px solid #1e293b" }}>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Hədəf Jurnal Standartı</label>
-            <select
-              value={journal}
-              onChange={(e) => setJournal(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm"
-            >
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>Hədəf Jurnal Standartı</label>
+            <select value={journal} onChange={(e) => setJournal(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
               <option>Q1 IEEE Transactions</option>
               <option>Q1 Elsevier (ScienceDirect)</option>
               <option>Q2 Springer Nature</option>
@@ -255,12 +250,8 @@ export default function ScholarForgePage() {
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">İstinad Sistemi</label>
-            <select
-              value={citationStyle}
-              onChange={(e) => setCitationStyle(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm"
-            >
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>İstinad Sistemi</label>
+            <select value={citationStyle} onChange={(e) => setCitationStyle(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
               <option>IEEE [1]</option>
               <option>APA 7th (Müəllif, İl)</option>
               <option>Harvard</option>
@@ -270,12 +261,8 @@ export default function ScholarForgePage() {
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Çıxış Dili</label>
-            <select
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm"
-            >
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>Çıxış Dili</label>
+            <select value={language} onChange={(e) => setLanguage(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
               <option>Akademik İngilis dili</option>
               <option>Azərbaycan elmi dili</option>
               <option>Türk akademik dili</option>
@@ -284,48 +271,35 @@ export default function ScholarForgePage() {
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">İnsan Üslubu Səviyyəsi</label>
-            <select
-              value={humanizeLevel}
-              onChange={(e) => setHumanizeLevel(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm"
-            >
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>İnsan Üslubu Səviyyəsi</label>
+            <select value={humanizeLevel} onChange={(e) => setHumanizeLevel(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
               <option>Maksimum (Turnitin/GPTZero Keçidi)</option>
               <option>Balanslı Akademik</option>
             </select>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <span className="text-sm font-medium text-slate-300 flex items-center gap-2">
-                <FileText className="w-4 h-4 text-indigo-400" /> İlkin Mətn və ya Word Faylı
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "20px" }}>
+          <div style={{ backgroundColor: "#0f172a", border: "1px solid #1e293b", borderRadius: "12px", padding: "16px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+              <span style={{ fontSize: "14px", fontWeight: "600", display: "flex", alignItems: "center", gap: "6px" }}>
+                <FileText size={16} color="#818cf8" /> İlkin Mətn və ya Word Faylı
               </span>
-
-              <div className="flex items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".docx"
-                  onChange={handleDocxUpload}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={readingDocx}
-                  className="bg-indigo-950 hover:bg-indigo-900 border border-indigo-700/60 text-indigo-300 px-3 py-1.5 rounded-lg text-xs flex items-center gap-1.5 transition"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  {readingDocx ? "Oxunur..." : "Word (.docx) Yüklə"}
-                </button>
-              </div>
+              <input ref={fileInputRef} type="file" accept=".docx" onChange={handleDocxUpload} style={{ display: "none" }} />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={readingDocx}
+                style={{ backgroundColor: "#312e81", color: "#c7d2fe", border: "1px solid #4338ca", padding: "6px 12px", borderRadius: "8px", fontSize: "12px", cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}
+              >
+                <Upload size={14} />
+                {readingDocx ? "Oxunur..." : "Word (.docx) Yüklə"}
+              </button>
             </div>
 
             {fileName && (
-              <div className="mb-2 text-xs text-emerald-400 flex items-center gap-1.5 bg-emerald-950/40 px-3 py-1.5 rounded-md border border-emerald-800/40">
-                <FileCheck2 className="w-3.5 h-3.5" />
+              <div style={{ marginBottom: "8px", fontSize: "12px", color: "#34d399", backgroundColor: "#064e3b", padding: "6px 10px", borderRadius: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                <FileCheck2 size={14} />
                 <span>Yükləndi: {fileName} ({inputText.length} simvol)</span>
               </div>
             )}
@@ -333,78 +307,63 @@ export default function ScholarForgePage() {
             <textarea
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Yuxarıdakı düymədən .docx faylı seçin və ya dissertasiya mətnini buraya yapışdırın..."
-              className="w-full h-96 bg-slate-950 border border-slate-800 rounded-lg p-4 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
+              placeholder="Yuxarıdakı düymədən .docx faylı seçin və ya mətni buraya yapışdırın..."
+              style={{ width: "100%", height: "300px", backgroundColor: "#020617", color: "#e2e8f0", border: "1px solid #1e293b", borderRadius: "8px", padding: "12px", fontSize: "13px", resize: "none", boxSizing: "border-box" }}
             />
 
             <button
               onClick={handleTransform}
               disabled={loading || !inputText.trim()}
-              className="mt-4 w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 text-white font-medium py-3 rounded-lg flex items-center justify-center gap-2 transition"
+              style={{ marginTop: "12px", width: "100%", backgroundColor: loading ? "#334155" : "#4f46e5", color: "#fff", fontWeight: "600", padding: "12px", borderRadius: "8px", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", fontSize: "14px" }}
             >
-              <Sparkles className="w-4 h-4" />
-              {loading ? progressText || "Tərcümə edilir..." : "Jurnal Standartına Çevir və Tərcümə Et"}
+              <Sparkles size={16} />
+              {loading ? progressText || "Emal edilir..." : "Jurnal Standartına Çevir və Tərcümə Et"}
             </button>
           </div>
 
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col">
+          <div style={{ backgroundColor: "#0f172a", border: "1px solid #1e293b", borderRadius: "12px", padding: "16px" }}>
             {!result ? (
-              <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center py-20">
-                <BookOpen className="w-12 h-12 mb-3 opacity-30" />
-                <p className="text-sm">Çevrilmiş məqalə, istinad siyahısı, hazır Word (.docx), LaTeX və AI detektor hesabatı burada görünəcək.</p>
+              <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#64748b", textAlign: "center", padding: "60px 20px" }}>
+                <BookOpen size={40} style={{ opacity: 0.4, marginBottom: "10px" }} />
+                <p style={{ fontSize: "13px" }}>Çevrilmiş məqalə, istinad siyahısı, hazır Word (.docx) və AI detektor hesabatı burada görünəcək.</p>
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-3 gap-3 mb-4">
-                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                    <div className="text-xs text-slate-400">İnsan Yazısı Ehtimalı</div>
-                    <div className="text-xl font-bold text-emerald-400">{formatScore(result.audit?.humanScore)}%</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", marginBottom: "12px" }}>
+                  <div style={{ backgroundColor: "#020617", padding: "10px", borderRadius: "8px", border: "1px solid #1e293b" }}>
+                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>İnsan Yazısı</div>
+                    <div style={{ fontSize: "18px", fontWeight: "bold", color: "#34d399" }}>{formatScore(result.audit?.humanScore)}%</div>
                   </div>
-                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                    <div className="text-xs text-slate-400">Jurnal Uyğunluğu</div>
-                    <div className="text-xl font-bold text-cyan-400">{formatScore(result.audit?.q1Readiness)}%</div>
+                  <div style={{ backgroundColor: "#020617", padding: "10px", borderRadius: "8px", border: "1px solid #1e293b" }}>
+                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>Jurnal Uyğunluğu</div>
+                    <div style={{ fontSize: "18px", fontWeight: "bold", color: "#22d3ee" }}>{formatScore(result.audit?.q1Readiness)}%</div>
                   </div>
-                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                    <div className="text-xs text-slate-400">Cümlə Ritmi</div>
-                    <div className="text-xs font-semibold text-indigo-300 mt-1">{result.audit?.burstiness}</div>
+                  <div style={{ backgroundColor: "#020617", padding: "10px", borderRadius: "8px", border: "1px solid #1e293b" }}>
+                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>Cümlə Ritmi</div>
+                    <div style={{ fontSize: "12px", fontWeight: "600", color: "#818cf8", marginTop: "4px" }}>{result.audit?.burstiness}</div>
                   </div>
                 </div>
 
-                <div className="flex gap-2 border-b border-slate-800 pb-2 mb-3 text-xs overflow-x-auto">
-                  <button
-                    onClick={() => setActiveTab("article")}
-                    className={`px-3 py-1.5 rounded-md whitespace-nowrap ${
-                      activeTab === "article" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
+                <div style={{ display: "flex", gap: "6px", borderBottom: "1px solid #1e293b", paddingBottom: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
+                  <button onClick={() => setActiveTab("article")} style={{ padding: "6px 10px", borderRadius: "6px", border: "none", fontSize: "12px", cursor: "pointer", backgroundColor: activeTab === "article" ? "#4f46e5" : "#1e293b", color: "#fff" }}>
                     Hazır Mətn & İstinadlar
                   </button>
-                  <button
-                    onClick={() => setActiveTab("latex")}
-                    className={`px-3 py-1.5 rounded-md flex items-center gap-1 whitespace-nowrap ${
-                      activeTab === "latex" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    <Code2 className="w-3.5 h-3.5" /> LaTeX & BibTeX
+                  <button onClick={() => setActiveTab("latex")} style={{ padding: "6px 10px", borderRadius: "6px", border: "none", fontSize: "12px", cursor: "pointer", backgroundColor: activeTab === "latex" ? "#4f46e5" : "#1e293b", color: "#fff", display: "flex", alignItems: "center", gap: "4px" }}>
+                    <Code2 size={14} /> LaTeX & BibTeX
                   </button>
-                  <button
-                    onClick={() => setActiveTab("review")}
-                    className={`px-3 py-1.5 rounded-md whitespace-nowrap ${
-                      activeTab === "review" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
+                  <button onClick={() => setActiveTab("review")} style={{ padding: "6px 10px", borderRadius: "6px", border: "none", fontSize: "12px", cursor: "pointer", backgroundColor: activeTab === "review" ? "#4f46e5" : "#1e293b", color: "#fff" }}>
                     Rəyçi Auditi
                   </button>
                 </div>
 
-                <div className="h-72 overflow-y-auto bg-slate-950 p-4 rounded-lg border border-slate-800 text-sm leading-relaxed space-y-4">
+                <div style={{ height: "240px", overflowY: "auto", backgroundColor: "#020617", padding: "12px", borderRadius: "8px", border: "1px solid #1e293b", fontSize: "13px", lineHeight: "1.6" }}>
                   {activeTab === "article" && (
                     <>
-                      <p className="whitespace-pre-line text-slate-200">{result.transformedText}</p>
+                      <p style={{ whiteSpace: "pre-line", margin: 0 }}>{result.transformedText}</p>
                       {result.references?.length > 0 && (
-                        <div className="border-t border-slate-800 pt-3">
-                          <h4 className="text-xs font-semibold text-indigo-400 mb-2">Formatlanmış Ədəbiyyat Siyahısı:</h4>
-                          <ul className="list-disc pl-4 space-y-1 text-xs text-slate-300">
+                        <div style={{ borderTop: "1px solid #1e293b", marginTop: "12px", paddingTop: "10px" }}>
+                          <h4 style={{ fontSize: "12px", color: "#818cf8", marginBottom: "6px" }}>Formatlanmış Ədəbiyyat Siyahısı:</h4>
+                          <ul style={{ paddingLeft: "18px", fontSize: "12px", color: "#cbd5e1" }}>
                             {result.references.map((ref, idx) => (
                               <li key={idx}>{ref}</li>
                             ))}
@@ -415,15 +374,15 @@ export default function ScholarForgePage() {
                   )}
 
                   {activeTab === "latex" && (
-                    <pre className="text-xs text-cyan-300 whitespace-pre-wrap font-mono">
-                      {result.latexCode}\n\n% --- BIBTEX ---\n{result.bibtex}
+                    <pre style={{ fontSize: "12px", color: "#67e8f9", whiteSpace: "pre-wrap", margin: 0 }}>
+                      {result.latexCode}{"\n\n% --- BIBTEX ---\n"}{result.bibtex}
                     </pre>
                   )}
 
                   {activeTab === "review" && (
-                    <div className="space-y-2">
-                      <h4 className="text-xs font-semibold text-amber-400">Q1/Q2 Rəyçi Qeydləri:</h4>
-                      <ul className="list-disc pl-4 space-y-2 text-xs text-slate-300">
+                    <div>
+                      <h4 style={{ fontSize: "12px", color: "#fbbf24", marginBottom: "6px" }}>Q1/Q2 Rəyçi Qeydləri:</h4>
+                      <ul style={{ paddingLeft: "18px", fontSize: "12px", color: "#cbd5e1" }}>
                         {result.audit?.reviewerNotes?.map((note, idx) => (
                           <li key={idx}>{note}</li>
                         ))}
@@ -432,25 +391,16 @@ export default function ScholarForgePage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 mt-4">
-                  <button
-                    onClick={() => copyToClipboard(activeTab === "latex" ? result.latexCode : result.transformedText)}
-                    className="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs flex items-center justify-center gap-1"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", marginTop: "12px" }}>
+                  <button onClick={() => copyToClipboard(activeTab === "latex" ? result.latexCode : result.transformedText)} style={{ backgroundColor: "#1e293b", color: "#fff", padding: "8px", borderRadius: "8px", border: "none", fontSize: "12px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                    {copied ? <Check size={14} color="#34d399" /> : <Copy size={14} />}
                     {copied ? "Kopyalandı" : "Kopyala"}
                   </button>
-                  <button
-                    onClick={downloadAsDocx}
-                    className="bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg text-xs flex items-center justify-center gap-1 font-medium"
-                  >
-                    <Download className="w-3.5 h-3.5" /> .DOCX Yüklə
+                  <button onClick={downloadAsDocx} style={{ backgroundColor: "#047857", color: "#fff", padding: "8px", borderRadius: "8px", border: "none", fontSize: "12px", fontWeight: "600", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                    <Download size={14} /> .DOCX Yüklə
                   </button>
-                  <button
-                    onClick={() => downloadFile(result.latexCode, "paper.tex")}
-                    className="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs flex items-center justify-center gap-1"
-                  >
-                    <Download className="w-3.5 h-3.5" /> .TEX Yüklə
+                  <button onClick={() => downloadFile(result.latexCode, "paper.tex")} style={{ backgroundColor: "#1e293b", color: "#fff", padding: "8px", borderRadius: "8px", border: "none", fontSize: "12px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                    <Download size={14} /> .TEX Yüklə
                   </button>
                 </div>
               </>
@@ -460,134 +410,5 @@ export default function ScholarForgePage() {
       </div>
     </div>
   );
-}
-nge={(e) => setInputText(e.target.value)}
-              placeholder="Yuxarıdakı düymədən .docx faylı seçin və ya dissertasiya mətnini buraya yapışdırın..."
-              className="w-full h-96 bg-slate-950 border border-slate-800 rounded-lg p-4 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
-            />
-
-            <button
-              onClick={handleTransform}
-              disabled={loading || !inputText.trim()}
-              className="mt-4 w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 text-white font-medium py-3 rounded-lg flex items-center justify-center gap-2 transition"
-            >
-              <Sparkles className="w-4 h-4" />
-              {loading ? "Tərcümə edilir və jurnal standartına salınır..." : "Jurnal Standartına Çevir və Tərcümə Et"}
-            </button>
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col">
-            {!result ? (
-              <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center py-20">
-                <BookOpen className="w-12 h-12 mb-3 opacity-30" />
-                <p className="text-sm">Çevrilmiş məqalə, istinad siyahısı, hazır Word (.docx), LaTeX və AI detektor hesabatı burada görünəcək.</p>
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-3 gap-3 mb-4">
-                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                    <div className="text-xs text-slate-400">İnsan Yazısı Ehtimalı</div>
-                    <div className="text-xl font-bold text-emerald-400">{formatScore(result.audit?.humanScore)}%</div>
-                  </div>
-                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                    <div className="text-xs text-slate-400">Jurnal Uyğunluğu</div>
-                    <div className="text-xl font-bold text-cyan-400">{formatScore(result.audit?.q1Readiness)}%</div>
-                  </div>
-                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
-                    <div className="text-xs text-slate-400">Cümlə Ritmi</div>
-                    <div className="text-xs font-semibold text-indigo-300 mt-1">{result.audit?.burstiness}</div>
-                  </div>
-                </div>
-
-                <div className="flex gap-2 border-b border-slate-800 pb-2 mb-3 text-xs overflow-x-auto">
-                  <button
-                    onClick={() => setActiveTab("article")}
-                    className={`px-3 py-1.5 rounded-md whitespace-nowrap ${
-                      activeTab === "article" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    Hazır Mətn & İstinadlar
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("latex")}
-                    className={`px-3 py-1.5 rounded-md flex items-center gap-1 whitespace-nowrap ${
-                      activeTab === "latex" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    <Code2 className="w-3.5 h-3.5" /> LaTeX & BibTeX
-                  </button>
-                  <button
-                    onClick={() => setActiveTab("review")}
-                    className={`px-3 py-1.5 rounded-md whitespace-nowrap ${
-                      activeTab === "review" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    Rəyçi Auditi
-                  </button>
-                </div>
-
-                <div className="h-72 overflow-y-auto bg-slate-950 p-4 rounded-lg border border-slate-800 text-sm leading-relaxed space-y-4">
-                  {activeTab === "article" && (
-                    <>
-                      <p className="whitespace-pre-line text-slate-200">{result.transformedText}</p>
-                      {result.references?.length > 0 && (
-                        <div className="border-t border-slate-800 pt-3">
-                          <h4 className="text-xs font-semibold text-indigo-400 mb-2">Formatlanmış Ədəbiyyat Siyahısı:</h4>
-                          <ul className="list-disc pl-4 space-y-1 text-xs text-slate-300">
-                            {result.references.map((ref, idx) => (
-                              <li key={idx}>{ref}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {activeTab === "latex" && (
-                    <pre className="text-xs text-cyan-300 whitespace-pre-wrap font-mono">
-                      {result.latexCode}\n\n% --- BIBTEX ---\n{result.bibtex}
-                    </pre>
-                  )}
-
-                  {activeTab === "review" && (
-                    <div className="space-y-2">
-                      <h4 className="text-xs font-semibold text-amber-400">Q1/Q2 Rəyçi Qeydləri:</h4>
-                      <ul className="list-disc pl-4 space-y-2 text-xs text-slate-300">
-                        {result.audit?.reviewerNotes?.map((note, idx) => (
-                          <li key={idx}>{note}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 mt-4">
-                  <button
-                    onClick={() => copyToClipboard(activeTab === "latex" ? result.latexCode : result.transformedText)}
-                    className="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs flex items-center justify-center gap-1"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? "Kopyalandı" : "Kopyala"}
-                  </button>
-                  <button
-                    onClick={downloadAsDocx}
-                    className="bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg text-xs flex items-center justify-center gap-1 font-medium"
-                  >
-                    <Download className="w-3.5 h-3.5" /> .DOCX Yüklə
-                  </button>
-                  <button
-                    onClick={() => downloadFile(result.latexCode, "paper.tex")}
-                    className="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs flex items-center justify-center gap-1"
-                  >
-                    <Download className="w-3.5 h-3.5" /> .TEX Yüklə
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-                    }
-                    
+                }
+                
