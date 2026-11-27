@@ -17,7 +17,7 @@ export async function POST(req) {
     const systemPrompt = `Sən Q1/Q2 elmi jurnal redaktoru və akademik tərcüməçisən.
 Mətni MÜTLƏQ "${language}" dilinə tərcümə et və "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
 AI şablon sözləri işlətmə ("Furthermore", "Moreover", "Delve into", "Crucial", "In conclusion"), cümlə uzunluqlarını dəyiş (Burstiness). Faizləri 0-100 arası tam ədəd yaz.
-YALNIZ bu JSON formatında cavab ver:
+YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
 {
   "transformedText": "100% ${language} dilində tərcümə edilmiş akademik mətn",
   "references": ["İstinad 1"],
@@ -31,15 +31,16 @@ YALNIZ bu JSON formatında cavab ver:
   }
 }`;
 
-    let lastError = null;
+    let groqError = null;
+    let geminiError = null;
 
-    // 1. GROQ (Llama 3.3 70B - Sürətli əsas mühərrik)
+    // 1. ƏSAS MÜHƏRRİK: GROQ (Llama 3.3 70B)
     if (process.env.GROQ_API_KEY) {
       try {
         const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
           method: "POST",
           headers: {
-            "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
+            "Authorization": `Bearer ${process.env.GROQ_API_KEY.trim()}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -61,20 +62,21 @@ YALNIZ bu JSON formatında cavab ver:
           }
         } else {
           const errText = await groqRes.text();
-          lastError = new Error(`Groq xətası: ${errText}`);
+          groqError = `Groq (${groqRes.status}): ${errText}`;
         }
       } catch (err) {
-        lastError = err;
+        groqError = `Groq bağlantı xətası: ${err.message}`;
       }
+    } else {
+      groqError = "GROQ_API_KEY Vercel Environment Variables bölməsində tapılmadı.";
     }
 
-    // 2. EHTİYAT GEMINI MODELLƏRİ
+    // 2. EHTİYAT MÜHƏRRİK: YALNIZ PULSUZ AÇIQ OLAN GEMINI FLASH MODELLƏRİ
     if (process.env.GEMINI_API_KEY) {
-      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
       const geminiModels = [
         "gemini-3.8-flash-lite-preview",
         "gemini-3.8-flash",
-        "gemini-3.1-pro-preview",
       ];
 
       for (const modelName of geminiModels) {
@@ -91,12 +93,12 @@ YALNIZ bu JSON formatında cavab ver:
             return NextResponse.json(JSON.parse(result.response.text()));
           }
         } catch (err) {
-          lastError = err;
+          geminiError = err.message;
         }
       }
     }
 
-    throw lastError || new Error("AI açarı tapılmadı və ya modellər məşğuldur.");
+    throw new Error(`${groqError || ""} | Gemini: ${geminiError || "məşğuldur"}`);
   } catch (error) {
     return NextResponse.json(
       { error: `Xəta: ${error.message || "Naməlum server xətası"}` },
