@@ -40,10 +40,18 @@ YALNIZ bu JSON formatında cavab ver:
   }
 }`;
 
+    // Google AI Studio-dakı bütün aktiv modellər (biri 503 versə dərhal digərinə keçir)
+    const models = [
+      "gemini-3.8-flash",
+      "gemini-3.8-flash-lite-preview",
+      "gemini-2.5-flash-lite",
+      "gemini-2.5-pro",
+    ];
+
     let result = null;
     let lastError = null;
 
-    for (const modelName of ["gemini-3.8-flash-lite", "gemini-3.8-flash"]) {
+    for (const modelName of models) {
       try {
         const model = genAI.getGenerativeModel({
           model: modelName,
@@ -60,7 +68,7 @@ YALNIZ bu JSON formatında cavab ver:
     }
 
     if (!result) {
-      throw lastError || new Error("AI modeli cavab vermədi.");
+      throw lastError || new Error("Bütün modellər hazırda məşğuldur, bir az sonra yoxlayın.");
     }
 
     const parsedData = JSON.parse(result.response.text());
