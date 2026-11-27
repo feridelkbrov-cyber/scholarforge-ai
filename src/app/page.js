@@ -23,6 +23,7 @@ export default function ScholarForgePage() {
   const [humanizeLevel, setHumanizeLevel] = useState("Maksimum (Turnitin/GPTZero Keçidi)");
   const [language, setLanguage] = useState("Akademik İngilis dili");
   const [loading, setLoading] = useState(false);
+  const [progressText, setProgressText] = useState("");
   const [readingDocx, setReadingDocx] = useState(false);
   const [result, setResult] = useState(null);
   const [activeTab, setActiveTab] = useState("article");
@@ -33,6 +34,24 @@ export default function ScholarForgePage() {
   const formatScore = (val) => {
     if (!val && val !== 0) return 95;
     return val <= 1 ? Math.round(val * 100) : Math.round(val);
+  };
+
+  // Uzun metinleri Vercel 10 saniye sınırına takılmaması için ~2500 karakterlik parçalara böler
+  const splitIntoChunks = (text, maxChars = 2500) => {
+    const paragraphs = text.split(/\n+/);
+    const chunks = [];
+    let current = "";
+
+    for (const p of paragraphs) {
+      if ((current + "\n" + p).length > maxChars && current.trim().length > 0) {
+        chunks.push(current.trim());
+        current = p;
+      } else {
+        current += (current ? "\n\n" : "") + p;
+      }
+    }
+    if (current.trim()) chunks.push(current.trim());
+    return chunks;
   };
 
   const handleDocxUpload = async (e) => {
@@ -68,25 +87,60 @@ export default function ScholarForgePage() {
     setLoading(true);
     setResult(null);
 
+    const chunks = splitIntoChunks(inputText, 2500);
+    let combinedText = [];
+    let combinedRefs = [];
+    let combinedLatex = [];
+    let combinedBibtex = [];
+    let lastAudit = null;
+
     try {
-      const res = await fetch("/api/transform", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: inputText,
-          journal,
-          citationStyle,
-          humanizeLevel,
-          language,
-        }),
+      for (let i = 0; i < chunks.length; i++) {
+        setProgressText(
+          chunks.length > 1
+            ? `Hissə ${i + 1} / ${chunks.length} tərcümə edilir...`
+            : "Tərcümə edilir və jurnal standartına salınır..."
+        );
+
+        const res = await fetch("/api/transform", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: chunks[i],
+            journal,
+            citationStyle,
+            humanizeLevel,
+            language,
+          }),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || `Server xətası (Kod: ${res.status})`);
+        }
+
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+
+        combinedText.push(data.transformedText);
+        if (Array.isArray(data.references)) combinedRefs.push(...data.references);
+        if (data.latexCode) combinedLatex.push(data.latexCode);
+        if (data.bibtex) combinedBibtex.push(data.bibtex);
+        if (data.audit) lastAudit = data.audit;
+      }
+
+      setResult({
+        transformedText: combinedText.join("\n\n"),
+        references: [...new Set(combinedRefs)],
+        latexCode: combinedLatex.join("\n\n% --- Növbəti Bölmə ---\n\n"),
+        bibtex: combinedBibtex.join("\n\n"),
+        audit: lastAudit,
       });
-      const data = await res.json();
-      if (data.error) alert(data.error);
-      else setResult(data);
     } catch (err) {
-      alert("Serverlə əlaqə xətası.");
+      alert(err.message || "Serverlə əlaqə xətası.");
     } finally {
       setLoading(false);
+      setProgressText("");
     }
   };
 
@@ -279,6 +333,135 @@ export default function ScholarForgePage() {
             <textarea
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              placeholder="Yuxarıdakı düymədən .docx faylı seçin və ya dissertasiya mətnini buraya yapışdırın..."
+              className="w-full h-96 bg-slate-950 border border-slate-800 rounded-lg p-4 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
+            />
+
+            <button
+              onClick={handleTransform}
+              disabled={loading || !inputText.trim()}
+              className="mt-4 w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 text-white font-medium py-3 rounded-lg flex items-center justify-center gap-2 transition"
+            >
+              <Sparkles className="w-4 h-4" />
+              {loading ? progressText || "Tərcümə edilir..." : "Jurnal Standartına Çevir və Tərcümə Et"}
+            </button>
+          </div>
+
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col">
+            {!result ? (
+              <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center py-20">
+                <BookOpen className="w-12 h-12 mb-3 opacity-30" />
+                <p className="text-sm">Çevrilmiş məqalə, istinad siyahısı, hazır Word (.docx), LaTeX və AI detektor hesabatı burada görünəcək.</p>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-3 mb-4">
+                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                    <div className="text-xs text-slate-400">İnsan Yazısı Ehtimalı</div>
+                    <div className="text-xl font-bold text-emerald-400">{formatScore(result.audit?.humanScore)}%</div>
+                  </div>
+                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                    <div className="text-xs text-slate-400">Jurnal Uyğunluğu</div>
+                    <div className="text-xl font-bold text-cyan-400">{formatScore(result.audit?.q1Readiness)}%</div>
+                  </div>
+                  <div className="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                    <div className="text-xs text-slate-400">Cümlə Ritmi</div>
+                    <div className="text-xs font-semibold text-indigo-300 mt-1">{result.audit?.burstiness}</div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2 border-b border-slate-800 pb-2 mb-3 text-xs overflow-x-auto">
+                  <button
+                    onClick={() => setActiveTab("article")}
+                    className={`px-3 py-1.5 rounded-md whitespace-nowrap ${
+                      activeTab === "article" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    Hazır Mətn & İstinadlar
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("latex")}
+                    className={`px-3 py-1.5 rounded-md flex items-center gap-1 whitespace-nowrap ${
+                      activeTab === "latex" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    <Code2 className="w-3.5 h-3.5" /> LaTeX & BibTeX
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("review")}
+                    className={`px-3 py-1.5 rounded-md whitespace-nowrap ${
+                      activeTab === "review" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    Rəyçi Auditi
+                  </button>
+                </div>
+
+                <div className="h-72 overflow-y-auto bg-slate-950 p-4 rounded-lg border border-slate-800 text-sm leading-relaxed space-y-4">
+                  {activeTab === "article" && (
+                    <>
+                      <p className="whitespace-pre-line text-slate-200">{result.transformedText}</p>
+                      {result.references?.length > 0 && (
+                        <div className="border-t border-slate-800 pt-3">
+                          <h4 className="text-xs font-semibold text-indigo-400 mb-2">Formatlanmış Ədəbiyyat Siyahısı:</h4>
+                          <ul className="list-disc pl-4 space-y-1 text-xs text-slate-300">
+                            {result.references.map((ref, idx) => (
+                              <li key={idx}>{ref}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {activeTab === "latex" && (
+                    <pre className="text-xs text-cyan-300 whitespace-pre-wrap font-mono">
+                      {result.latexCode}\n\n% --- BIBTEX ---\n{result.bibtex}
+                    </pre>
+                  )}
+
+                  {activeTab === "review" && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-semibold text-amber-400">Q1/Q2 Rəyçi Qeydləri:</h4>
+                      <ul className="list-disc pl-4 space-y-2 text-xs text-slate-300">
+                        {result.audit?.reviewerNotes?.map((note, idx) => (
+                          <li key={idx}>{note}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 mt-4">
+                  <button
+                    onClick={() => copyToClipboard(activeTab === "latex" ? result.latexCode : result.transformedText)}
+                    className="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs flex items-center justify-center gap-1"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? "Kopyalandı" : "Kopyala"}
+                  </button>
+                  <button
+                    onClick={downloadAsDocx}
+                    className="bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg text-xs flex items-center justify-center gap-1 font-medium"
+                  >
+                    <Download className="w-3.5 h-3.5" /> .DOCX Yüklə
+                  </button>
+                  <button
+                    onClick={() => downloadFile(result.latexCode, "paper.tex")}
+                    className="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs flex items-center justify-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" /> .TEX Yüklə
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+nge={(e) => setInputText(e.target.value)}
               placeholder="Yuxarıdakı düymədən .docx faylı seçin və ya dissertasiya mətnini buraya yapışdırın..."
               className="w-full h-96 bg-slate-950 border border-slate-800 rounded-lg p-4 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
             />
