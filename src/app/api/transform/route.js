@@ -22,13 +22,6 @@ export async function POST(req) {
     }
 
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({
-      model: "gemini-3.8-flash",
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.75,
-      },
-    });
 
     const systemPrompt = `
 Sən Q1 və Q2 indeksli beynəlxalq elmi jurnalların (IEEE, Elsevier, Springer) baş redaktoru və akademik tərcüməçi-redaktorsan.
@@ -59,15 +52,30 @@ Cavabı YALNIZ bu JSON formatında qaytar:
 }
 `;
 
-    let result;
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    // Əsas model sıxlıq (503) verdikdə avtomatik ehtiyat modellərə keçid
+    const modelsToTry = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-2.5-flash"];
+    let result = null;
+    let lastError = null;
+
+    for (const modelName of modelsToTry) {
       try {
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.75,
+          },
+        });
         result = await model.generateContent([systemPrompt, `MƏTN:\n${text}`]);
-        break;
+        if (result) break;
       } catch (err) {
-        if (attempt === 3 || !err.message?.includes("503")) throw err;
-        await new Promise((r) => setTimeout(r, 2500));
+        lastError = err;
+        await new Promise((r) => setTimeout(r, 1500));
       }
+    }
+
+    if (!result) {
+      throw lastError || new Error("Bütün AI modelləri hazırda məşğuldur, bir az sonra yenidən yoxlayın.");
     }
 
     const responseText = result.response.text();
