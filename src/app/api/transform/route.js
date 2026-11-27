@@ -33,7 +33,7 @@ YALNIZ bu JSON formatında cavab ver:
 
     let lastError = null;
 
-    // 1. SÜRƏTLİ MÜHƏRRİK: GROQ (Llama 3.3 70B)
+    // 1. GROQ (Llama 3.3 70B - Sürətli əsas mühərrik)
     if (process.env.GROQ_API_KEY) {
       try {
         const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -68,7 +68,7 @@ YALNIZ bu JSON formatında cavab ver:
       }
     }
 
-    // 2. EHTİYAT MÜHƏRRİK: AKTUAL GEMINI MODELLƏRİ
+    // 2. EHTİYAT GEMINI MODELLƏRİ
     if (process.env.GEMINI_API_KEY) {
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
       const geminiModels = [
