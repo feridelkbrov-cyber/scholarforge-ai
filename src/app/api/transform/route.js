@@ -7,7 +7,7 @@ export async function POST(req) {
   try {
     const { text, journal, citationStyle, humanizeLevel, language } = await req.json();
 
-    if (!text || text.trim().length < 10) {
+    if (!text || text.trim().length < 5) {
       return NextResponse.json(
         { error: "Zəhmət olmasa emal üçün mətn daxil edin." },
         { status: 400 }
@@ -23,69 +23,51 @@ export async function POST(req) {
 
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-    const systemPrompt = `
-Sən Q1 və Q2 indeksli beynəlxalq elmi jurnalların (IEEE, Elsevier, Springer) baş redaktoru və akademik tərcüməçi-redaktorsan.
-Vəzifən: İstifadəçinin göndərdiyi mətni MÜTLƏQ "${language}" dilinə tərcümə etmək və "${journal}" jurnal standartlarına, eləcə də "${citationStyle}" istinad üslubuna uyğun yenidən qurmaqdır.
-
-MÜTLƏQ QAYDALAR (İnsan Yazısı Standartı - Səviyyə: ${humanizeLevel}):
-1. DİL VƏ TƏRCÜMƏ: Mətn hansı dildə daxil edilirsə-edilsin, bütün nəticəni ("transformedText" və "latexCode" içindəki mətni) 100% "${language}" dilində yaz. Orijinal dildə heç bir cümlə saxlama!
-2. Şablon AI sözlərini QƏTİYYƏN işlətmə ("Furthermore", "Moreover", "Delve into", "Tapestry", "Crucial", "In conclusion", "Bundan əlavə", "Nəticə etibarilə").
-3. Burstiness (Cümlə ritmi): Qısa elmi fakt cümlələri (7-12 söz) ilə mürəkkəb akademik cümlələri (22-30 söz) növbələ.
-4. Mətn daxilindəki istinadları və sondakı ədəbiyyat siyahısını "${citationStyle}" qaydasına tam uyğunlaşdır.
-5. Faiz göstəricilərini 0 ilə 100 arasında tam ədəd kimi yaz (məsələn: 96, 94).
-
-Cavabı YALNIZ bu JSON formatında qaytar:
+    const systemPrompt = `Sən Q1/Q2 elmi jurnal redaktoru və akademik tərcüməçisən.
+Mətni MÜTLƏQ "${language}" dilinə tərcümə et və "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
+AI şablon sözləri işlətmə, cümlə uzunluqlarını dəyiş (Burstiness). Faizləri 0-100 arası tam ədəd yaz.
+YALNIZ bu JSON formatında cavab ver:
 {
-  "transformedText": "Tamamilə ${language} dilinə tərcümə olunmuş və jurnal tələblərinə uyğunlaşdırılmış mətn",
-  "references": ["Formatlanmış istinad 1"],
-  "latexCode": "Məqalənin ${language} dilində \\documentclass{IEEEtran} LaTeX kodu",
-  "bibtex": "@article{...} formatında BibTeX mənbələri",
+  "transformedText": "100% ${language} dilində tərcümə edilmiş akademik mətn",
+  "references": ["İstinad 1"],
+  "latexCode": "${language} dilində qısa LaTeX kodu",
+  "bibtex": "@article{...}",
   "audit": {
     "humanScore": 96,
-    "burstiness": "Yüksək (Təbii insan ritmi)",
+    "burstiness": "Yüksək",
     "q1Readiness": 94,
-    "reviewerNotes": [
-      "Q1/Q2 rəyçisi üçün konkret elmi rəy 1",
-      "Metodologiya ilə bağlı tövsiyə 2"
-    ]
+    "reviewerNotes": ["Rəy 1"]
   }
-}
-`;
+}`;
 
-    // Əsas model sıxlıq (503) verdikdə avtomatik ehtiyat modellərə keçid
-    const modelsToTry = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-2.5-flash"];
     let result = null;
     let lastError = null;
 
-    for (const modelName of modelsToTry) {
+    for (const modelName of ["gemini-3.8-flash-lite", "gemini-3.8-flash"]) {
       try {
         const model = genAI.getGenerativeModel({
           model: modelName,
           generationConfig: {
             responseMimeType: "application/json",
-            temperature: 0.75,
+            temperature: 0.7,
           },
         });
-        result = await model.generateContent([systemPrompt, `MƏTN:\n${text}`]);
+        result = await model.generateContent([systemPrompt, text]);
         if (result) break;
       } catch (err) {
         lastError = err;
-        await new Promise((r) => setTimeout(r, 1500));
       }
     }
 
     if (!result) {
-      throw lastError || new Error("Bütün AI modelləri hazırda məşğuldur, bir az sonra yenidən yoxlayın.");
+      throw lastError || new Error("AI modeli cavab vermədi.");
     }
 
-    const responseText = result.response.text();
-    const parsedData = JSON.parse(responseText);
-
+    const parsedData = JSON.parse(result.response.text());
     return NextResponse.json(parsedData);
   } catch (error) {
-    console.error("AI Transform Error:", error);
     return NextResponse.json(
-      { error: `AI Xətası: ${error.message || "Naməlum server xətası"}` },
+      { error: `Xəta: ${error.message || "Naməlum server xətası"}` },
       { status: 500 }
     );
   }
