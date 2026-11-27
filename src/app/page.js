@@ -3,7 +3,7 @@
     setLoading(true);
     setResult(null);
 
-    const chunks = splitIntoChunks(inputText, 2000); // 20 yerine ~11 parça yapar, daha hızlı biter
+    const chunks = splitIntoChunks(inputText, 800); // 20 yerine ~11 parça yapar, daha hızlı biter
     let combinedText = [];
     let combinedRefs = [];
     let combinedLatex = [];
