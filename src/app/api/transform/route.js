@@ -59,7 +59,17 @@ Cavabı YALNIZ bu JSON formatında qaytar:
 }
 `;
 
-    const result = await model.generateContent([systemPrompt, `MƏTN:\n${text}`]);
+    let result;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        result = await model.generateContent([systemPrompt, `MƏTN:\n${text}`]);
+        break;
+      } catch (err) {
+        if (attempt === 3 || !err.message?.includes("503")) throw err;
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+    }
+
     const responseText = result.response.text();
     const parsedData = JSON.parse(responseText);
 
