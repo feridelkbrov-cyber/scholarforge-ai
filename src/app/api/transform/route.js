@@ -5,21 +5,30 @@ export const maxDuration = 60;
 
 export async function POST(req) {
   try {
-    const { text, journal, citationStyle, humanizeLevel, language } = await req.json();
+    const { paragraphs, text, journal, citationStyle, humanizeLevel, language } = await req.json();
 
-    if (!text || text.trim().length < 5) {
+    const inputList = Array.isArray(paragraphs) && paragraphs.length > 0
+      ? paragraphs
+      : (text || "").split(/\n+/).filter((l) => l.trim());
+
+    if (inputList.length === 0) {
       return NextResponse.json(
         { error: "Zəhmət olmasa emal üçün mətn daxil edin." },
         { status: 400 }
       );
     }
 
-    const systemPrompt = `Sən Q1/Q2 elmi jurnal redaktoru və akademik tərcüməçisən.
-Mətni MÜTLƏQ "${language}" dilinə tərcümə et və "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
-AI şablon sözləri işlətmə ("Furthermore", "Moreover", "Delve into", "Crucial", "In conclusion"), cümlə uzunluqlarını dəyiş (Burstiness). Faizləri 0-100 arası tam ədəd yaz.
-YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
+    const systemPrompt = `Sən Q1/Q2 elmi jurnal redaktoru və peşəkar akademik tərcüməçisən.
+Sənə ${inputList.length} elementdən ibarət JSON massivi ("paragraphs") verilir.
+TAPŞIRIQ:
+1. Massivdəki HƏR BİR elementi 100% "${language}" dilinə tərcümə et! Heç bir cümləni və ya başlığı orijinal dildə (ingiliscə) saxlama!
+2. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
+3. ÇOX VACİB: Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır! Elementləri birləşdirmə və bölmə — hər indeks (0, 1, 2...) öz qarşılığına uyğun gəlməlidir.
+4. AI şablon sözləri işlətmə, cümlə uzunluqlarını təbii et. Faizləri 0-100 arası tam ədəd yaz.
+
+YALNIZ bu JSON formatında cavab ver:
 {
-  "transformedText": "100% ${language} dilində tərcümə edilmiş akademik mətn",
+  "translatedParagraphs": ["0-cı elementin ${language} dilində tərcüməsi", "1-ci elementin tərcüməsi"],
   "references": ["İstinad 1"],
   "latexCode": "${language} dilində qısa LaTeX kodu",
   "bibtex": "@article{...}",
@@ -31,10 +40,12 @@ YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
   }
 }`;
 
+    const userPayload = JSON.stringify({ paragraphs: inputList });
+
     let groqError = null;
     let geminiError = null;
 
-    // 1. ƏSAS MÜHƏRRİK: GROQ (Hesabda aktiv olan modelləri avtomatik tapır)
+    // 1. GROQ (Hesabda aktiv olan modelləri avtomatik tapır)
     if (process.env.GROQ_API_KEY) {
       const apiKey = process.env.GROQ_API_KEY.trim();
       try {
@@ -45,7 +56,6 @@ YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
           "gemma2-9b-it",
         ];
 
-        // Groq hesabındakı mövcud aktiv modelləri canlı yoxla
         const modelsRes = await fetch("https://api.groq.com/openai/v1/models", {
           headers: { "Authorization": `Bearer ${apiKey}` },
         });
@@ -76,9 +86,9 @@ YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
               model: modelId,
               messages: [
                 { role: "system", content: systemPrompt },
-                { role: "user", content: text },
+                { role: "user", content: userPayload },
               ],
-              temperature: 0.7,
+              temperature: 0.5,
               response_format: { type: "json_object" },
             }),
           });
@@ -87,7 +97,10 @@ YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
             const groqData = await groqRes.json();
             const content = groqData.choices?.[0]?.message?.content;
             if (content) {
-              return NextResponse.json(JSON.parse(content));
+              const parsed = JSON.parse(content);
+              if (Array.isArray(parsed.translatedParagraphs)) {
+                return NextResponse.json(parsed);
+              }
             }
           } else {
             const errText = await groqRes.text();
@@ -101,7 +114,7 @@ YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
       groqError = "GROQ_API_KEY tapılmadı.";
     }
 
-    // 2. EHTİYAT MÜHƏRRİK: GOOGLE GEMINI
+    // 2. EHTİYAT GEMINI
     if (process.env.GEMINI_API_KEY) {
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
       const geminiModels = ["gemini-3.8-flash-lite-preview", "gemini-3.8-flash"];
@@ -112,12 +125,15 @@ YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
             model: modelName,
             generationConfig: {
               responseMimeType: "application/json",
-              temperature: 0.7,
+              temperature: 0.5,
             },
           });
-          const result = await model.generateContent([systemPrompt, text]);
+          const result = await model.generateContent([systemPrompt, userPayload]);
           if (result) {
-            return NextResponse.json(JSON.parse(result.response.text()));
+            const parsed = JSON.parse(result.response.text());
+            if (Array.isArray(parsed.translatedParagraphs)) {
+              return NextResponse.json(parsed);
+            }
           }
         } catch (err) {
           geminiError = err.message;
