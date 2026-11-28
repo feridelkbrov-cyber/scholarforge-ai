@@ -20,15 +20,15 @@ export async function POST(req) {
 
     const systemPrompt = `Sən Q1/Q2 elmi jurnal redaktoru və peşəkar akademik tərcüməçisən.
 Sənə ${inputList.length} elementdən ibarət JSON massivi ("paragraphs") verilir.
-TAPŞIRIQ:
-1. Massivdəki HƏR BİR elementi 100% "${language}" dilinə tərcümə et! Heç bir cümləni və ya başlığı orijinal dildə (ingiliscə) saxlama!
+MƏCBURİ QAYDALAR:
+1. Massivdəki BÜTÜN ${inputList.length} elementi — BÖYÜK HƏRFLƏRLƏ YAZILMIŞ BAŞLIQLAR DA DAXİL OLMAQLA ("NAPIER'S BONES", "THE PASCAL'S CALCULATOR" və s. hamısını) — 100% "${language}" dilinə tərcümə et! Heç bir cümlə, başlıq və ya abzas ingilis dilində qalmamalıdır!
 2. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
-3. ÇOX VACİB: Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır! Elementləri birləşdirmə və bölmə — hər indeks (0, 1, 2...) öz qarşılığına uyğun gəlməlidir.
-4. AI şablon sözləri işlətmə, cümlə uzunluqlarını təbii et. Faizləri 0-100 arası tam ədəd yaz.
+3. Cavabdakı "translatedParagraphs" massivində DƏQİQ ${inputList.length} element olmalıdır. Heç bir elementi atlama və birləşdirmə.
+4. AI şablon sözləri işlətmə. Faizləri 0-100 arası tam ədəd yaz.
 
 YALNIZ bu JSON formatında cavab ver:
 {
-  "translatedParagraphs": ["0-cı elementin ${language} dilində tərcüməsi", "1-ci elementin tərcüməsi"],
+  "translatedParagraphs": ["0-cı elementin ${language} dilində tam tərcüməsi", "1-ci elementin tam tərcüməsi"],
   "references": ["İstinad 1"],
   "latexCode": "${language} dilində qısa LaTeX kodu",
   "bibtex": "@article{...}",
@@ -88,7 +88,7 @@ YALNIZ bu JSON formatında cavab ver:
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              temperature: 0.5,
+              temperature: 0.4,
               response_format: { type: "json_object" },
             }),
           });
@@ -98,7 +98,7 @@ YALNIZ bu JSON formatında cavab ver:
             const content = groqData.choices?.[0]?.message?.content;
             if (content) {
               const parsed = JSON.parse(content);
-              if (Array.isArray(parsed.translatedParagraphs)) {
+              if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
                 return NextResponse.json(parsed);
               }
             }
@@ -125,13 +125,13 @@ YALNIZ bu JSON formatında cavab ver:
             model: modelName,
             generationConfig: {
               responseMimeType: "application/json",
-              temperature: 0.5,
+              temperature: 0.4,
             },
           });
           const result = await model.generateContent([systemPrompt, userPayload]);
           if (result) {
             const parsed = JSON.parse(result.response.text());
-            if (Array.isArray(parsed.translatedParagraphs)) {
+            if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
               return NextResponse.json(parsed);
             }
           }
