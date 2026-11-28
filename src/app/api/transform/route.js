@@ -18,17 +18,17 @@ export async function POST(req) {
       );
     }
 
-    const systemPrompt = `Sən Q1/Q2 elmi jurnal redaktoru və peşəkar akademik tərcüməçisən.
-Sənə ${inputList.length} elementdən ibarət JSON massivi ("paragraphs") verilir.
-MƏCBURİ QAYDALAR:
-1. Massivdəki BÜTÜN ${inputList.length} elementi — BÖYÜK HƏRFLƏRLƏ YAZILMIŞ BAŞLIQLAR DA DAXİL OLMAQLA ("NAPIER'S BONES", "THE PASCAL'S CALCULATOR" və s. hamısını) — 100% "${language}" dilinə tərcümə et! Heç bir cümlə, başlıq və ya abzas ingilis dilində qalmamalıdır!
-2. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
-3. Cavabdakı "translatedParagraphs" massivində DƏQİQ ${inputList.length} element olmalıdır. Heç bir elementi atlama və birləşdirmə.
-4. AI şablon sözləri işlətmə. Faizləri 0-100 arası tam ədəd yaz.
+    const systemPrompt = `Sən peşəkar elmi tərcüməçi və Q1/Q2 jurnal redaktorusan.
+Sənə ${inputList.length} abzasdan ibarət JSON massivi ("paragraphs") verilir.
+QƏTİ QAYDALAR:
+1. Hər bir abzası DƏQİQ mənasına uyğun şəkildə "${language}" dilinə tərcümə et. Xüsusi adları və terminləri qarışdırma (məsələn, Pascal-ı Pascal kimi, Leibniz-i Leibniz kimi saxla, "Analytical Engine" ifadəsini "Analitik Maşın" kimi düzgün tərcümə et).
+2. Heç bir sözü və ya ifadəni təkrarlama! Təbii, səlis və akademik cümlələr qur.
+3. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
+4. Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır. Hər indeks öz orijinal abzasının tərcüməsi olmalıdır.
 
 YALNIZ bu JSON formatında cavab ver:
 {
-  "translatedParagraphs": ["0-cı elementin ${language} dilində tam tərcüməsi", "1-ci elementin tam tərcüməsi"],
+  "translatedParagraphs": ["0-cı abzasın dəqiq tərcüməsi", "1-ci abzasın dəqiq tərcüməsi"],
   "references": ["İstinad 1"],
   "latexCode": "${language} dilində qısa LaTeX kodu",
   "bibtex": "@article{...}",
@@ -45,15 +45,14 @@ YALNIZ bu JSON formatında cavab ver:
     let groqError = null;
     let geminiError = null;
 
-    // 1. GROQ (Hesabda aktiv olan modelləri avtomatik tapır)
+    // 1. GROQ (Ən güclü modelləri ön sıraya alırıq)
     if (process.env.GROQ_API_KEY) {
       const apiKey = process.env.GROQ_API_KEY.trim();
       try {
         let candidateModels = [
-          "llama-3.1-8b-instant",
           "qwen-qwq-32b",
           "deepseek-r1-distill-llama-70b",
-          "gemma2-9b-it",
+          "llama-3.1-8b-instant",
         ];
 
         const modelsRes = await fetch("https://api.groq.com/openai/v1/models", {
@@ -68,9 +67,20 @@ YALNIZ bu JSON formatında cavab ver:
                 !id.includes("whisper") &&
                 !id.includes("guard") &&
                 !id.includes("tts") &&
-                !id.includes("playai")
+                !id.includes("playai") &&
+                !id.includes("vision")
             );
+
           if (liveIds.length > 0) {
+            // Böyük modelləri (70b, 32b, 120b, qwen, deepseek, llama-4) ən başa çək, 8b-ni sona at
+            liveIds.sort((a, b) => {
+              const score = (name) => {
+                if (name.includes("70b") || name.includes("120b") || name.includes("qwen") || name.includes("deepseek") || name.includes("llama-4")) return 0;
+                if (name.includes("24b") || name.includes("27b") || name.includes("32b") || name.includes("versatile")) return 1;
+                return 2;
+              };
+              return score(a) - score(b);
+            });
             candidateModels = liveIds;
           }
         }
@@ -88,7 +98,9 @@ YALNIZ bu JSON formatında cavab ver:
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              temperature: 0.4,
+              temperature: 0.3,
+              frequency_penalty: 0.6,
+              presence_penalty: 0.3,
               response_format: { type: "json_object" },
             }),
           });
@@ -125,7 +137,7 @@ YALNIZ bu JSON formatında cavab ver:
             model: modelName,
             generationConfig: {
               responseMimeType: "application/json",
-              temperature: 0.4,
+              temperature: 0.3,
             },
           });
           const result = await model.generateContent([systemPrompt, userPayload]);
