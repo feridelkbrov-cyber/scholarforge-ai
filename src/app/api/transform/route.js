@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 
 export const maxDuration = 60;
 
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export async function POST(req) {
   try {
     const { paragraphs, text, journal, citationStyle, humanizeLevel, language } = await req.json();
@@ -24,7 +26,7 @@ export async function POST(req) {
       ? `
 AZƏRBAYCAN DİLİ ÜÇÜN XÜSUSİ QƏTİ QAYDALAR:
 - Qətiyyən Türkiyə türkcəsi sözləri və şəkilçiləri işlətmə! ("makinə", "məşin" YOX -> "maşın"; "geliştirildi" YOX -> "inkişaf etdirildi / yaradıldı"; "bilgisayar" YOX -> "kompüter"; "hesap" YOX -> "hesab"; "kullanan" YOX -> "istifadə edən").
-- Orijinal ingilis mətnindəki skan/hərf xətalarını düzəlt: "Biaise Pascal" -> "Blez Paskal (Blaise Pascal)", "Passerine" -> "Paskalina (Pascaline)", "Liebniz" -> "Leybnits (Leibniz)", "Charles Babbage" -> "Çarlz Bebbic", "form England" -> "İngiltərədən", "paper taper" -> "kağız lent".
+- Orijinal mətndəki skan/hərf xətalarını düzəlt: "Biaise Pascal" -> "Blez Paskal (Blaise Pascal)", "Passerine" -> "Paskalina (Pascaline)", "Liebniz" -> "Leybnits (Leibniz)", "Charles Babbage" -> "Çarlz Bebbic", "form England" -> "İngiltərədən", "paper taper" -> "kağız lent".
 - Elmi və ədəbi Azərbaycan dilinin orfoqrafiya və üslub normalarına 100% əməl et.`
       : "";
 
@@ -57,7 +59,6 @@ YALNIZ bu JSON formatında cavab ver:
     let groqError = null;
     let geminiError = null;
 
-    // Gemini funksiyası (Hesabda aktiv olan 3.8 modelləri ilə)
     const tryGemini = async () => {
       if (!process.env.GEMINI_API_KEY) return null;
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
@@ -86,7 +87,40 @@ YALNIZ bu JSON formatında cavab ver:
       return null;
     };
 
-    // Groq funksiyası (Səs/xüsusi modellər xaric, yalnız mətn modelləri)
+    const callGroqWithRetry = async (apiKey, modelId, messages, temp) => {
+      for (let retry = 0; retry < 2; retry++) {
+        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: modelId,
+            messages,
+            temperature: temp,
+            frequency_penalty: 0.5,
+            response_format: { type: "json_object" },
+          }),
+        });
+
+        if (res.ok) {
+          return await res.json();
+        }
+
+        const errText = await res.text();
+        // Əgər 429 (dəqiqəlik token limiti) gələrsə, mesajdakı saniyə qədər gözlə və təkrar yoxla
+        if (res.status === 429 && retry === 0) {
+          const matchSec = errText.match(/try again in ([0-9.]+)s/i);
+          const sleepMs = matchSec ? Math.min(Math.ceil(parseFloat(matchSec[1]) * 1000) + 1000, 22000) : 18000;
+          await wait(sleepMs);
+          continue;
+        }
+
+        throw new Error(`Groq (${modelId} - ${res.status}): ${errText}`);
+      }
+    };
+
     const tryGroq = async () => {
       if (!process.env.GROQ_API_KEY) {
         groqError = "GROQ_API_KEY tapılmadı.";
@@ -110,7 +144,8 @@ YALNIZ bu JSON formatında cavab ver:
                 !id.includes("playai") &&
                 !id.includes("vision") &&
                 !id.includes("orpheus") &&
-                !id.includes("canopylabs")
+                !id.includes("canopylabs") &&
+                !id.includes("allam")
             );
 
           if (liveIds.length > 0) {
@@ -127,67 +162,49 @@ YALNIZ bu JSON formatında cavab ver:
         }
 
         for (const modelId of candidateModels) {
-          const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${apiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model: modelId,
-              messages: [
+          try {
+            const groqData = await callGroqWithRetry(
+              apiKey,
+              modelId,
+              [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              temperature: 0.15,
-              frequency_penalty: 0.5,
-              response_format: { type: "json_object" },
-            }),
-          });
+              0.15
+            );
 
-          if (groqRes.ok) {
-            const groqData = await groqRes.json();
-            const content = groqData.choices?.[0]?.message?.content;
+            const content = groqData?.choices?.[0]?.message?.content;
             if (content) {
               const parsed = JSON.parse(content);
               if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
+                // Korrektor keçidi
                 const proofPrompt = `Sən peşəkar ${language} dili filoloq-korrektorusan. Orijinal ("original") və ilkin tərcüməni ("draft") yoxla. Bütün qrammatik, orfoqrafik və terminoloji səhvləri düzəlt.${azRules} Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} olmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
 
                 try {
-                  const proofRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-                    method: "POST",
-                    headers: {
-                      "Authorization": `Bearer ${apiKey}`,
-                      "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                      model: modelId,
-                      messages: [
-                        { role: "system", content: proofPrompt },
-                        {
-                          role: "user",
-                          content: JSON.stringify({
-                            original: inputList,
-                            draft: parsed.translatedParagraphs,
-                          }),
-                        },
-                      ],
-                      temperature: 0.1,
-                      response_format: { type: "json_object" },
-                    }),
-                  });
+                  const proofData = await callGroqWithRetry(
+                    apiKey,
+                    modelId,
+                    [
+                      { role: "system", content: proofPrompt },
+                      {
+                        role: "user",
+                        content: JSON.stringify({
+                          original: inputList,
+                          draft: parsed.translatedParagraphs,
+                        }),
+                      },
+                    ],
+                    0.1
+                  );
 
-                  if (proofRes.ok) {
-                    const proofData = await proofRes.json();
-                    const proofContent = proofData.choices?.[0]?.message?.content;
-                    if (proofContent) {
-                      const proofParsed = JSON.parse(proofContent);
-                      if (
-                        Array.isArray(proofParsed.corrected) &&
-                        proofParsed.corrected.length === parsed.translatedParagraphs.length
-                      ) {
-                        parsed.translatedParagraphs = proofParsed.corrected;
-                      }
+                  const proofContent = proofData?.choices?.[0]?.message?.content;
+                  if (proofContent) {
+                    const proofParsed = JSON.parse(proofContent);
+                    if (
+                      Array.isArray(proofParsed.corrected) &&
+                      proofParsed.corrected.length === parsed.translatedParagraphs.length
+                    ) {
+                      parsed.translatedParagraphs = proofParsed.corrected;
                     }
                   }
                 } catch (_) {}
@@ -195,9 +212,8 @@ YALNIZ bu JSON formatında cavab ver:
                 return parsed;
               }
             }
-          } else {
-            const errText = await groqRes.text();
-            groqError = `Groq (${modelId} - ${groqRes.status}): ${errText}`;
+          } catch (err) {
+            groqError = err.message;
           }
         }
       } catch (err) {
