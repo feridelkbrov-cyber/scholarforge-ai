@@ -92,7 +92,7 @@ export default function ScholarForgePage() {
     return false;
   };
 
-  const splitArrayIntoChunks = (arr, maxChars = 2000) => {
+  const splitArrayIntoChunks = (arr, maxChars = 1500) => {
     const chunks = [];
     let current = [];
     let currentLen = 0;
@@ -180,7 +180,7 @@ export default function ScholarForgePage() {
         ? paragraphList
         : inputText.split(/\n+/).filter((l) => l.trim());
 
-    const chunks = splitArrayIntoChunks(sourceArray, 2000);
+    const chunks = splitArrayIntoChunks(sourceArray, 1500);
     let allTranslatedParagraphs = [];
     let combinedRefs = [];
     let combinedLatex = [];
@@ -229,7 +229,7 @@ export default function ScholarForgePage() {
       for (let i = 0; i < chunks.length; i++) {
         const data = await translateBatch(
           chunks[i],
-          `Hissə ${i + 1} / ${chunks.length} tərcümə edilir...`
+          `Hissə ${i + 1} / ${chunks.length} tərcümə və redaktə edilir...`
         );
 
         const chunkTranslated = data.translatedParagraphs;
@@ -317,6 +317,12 @@ export default function ScholarForgePage() {
               }
             }
             anchor.parentNode.replaceChild(inline, anchor);
+          }
+
+          // Şəkil qutularının içindəki dublikat mətnləri təmizlə ki, yazı iki dəfə görünməsin
+          const textBoxes = Array.from(xmlDoc.getElementsByTagName("w:txbxContent"));
+          for (const tb of textBoxes) {
+            if (tb.parentNode) tb.parentNode.removeChild(tb);
           }
 
           const paragraphs = Array.from(xmlDoc.getElementsByTagName("w:p"));
@@ -655,7 +661,7 @@ export default function ScholarForgePage() {
             {fileName && (
               <div style={{ marginBottom: "8px", fontSize: "12px", color: "#34d399", backgroundColor: "#064e3b", padding: "6px 10px", borderRadius: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
                 <FileCheck2 size={14} />
-                <span>Yükləndi: {fileName} ({paragraphList.length} abzas — 100% tərcümə, sabit şəkil və jurnal formatı)</span>
+                <span>Yükləndi: {fileName} ({paragraphList.length} abzas — ikiqat redaktə, sabit şəkil və jurnal formatı)</span>
               </div>
             )}
 
