@@ -34,50 +34,77 @@ YALNIZ aşağıdakı JSON formatında cavab ver, başqa heç nə yazma:
     let groqError = null;
     let geminiError = null;
 
-    // 1. ƏSAS MÜHƏRRİK: GROQ (Llama 3.3 70B)
+    // 1. ƏSAS MÜHƏRRİK: GROQ (Hesabda aktiv olan modelləri avtomatik tapır)
     if (process.env.GROQ_API_KEY) {
+      const apiKey = process.env.GROQ_API_KEY.trim();
       try {
-        const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${process.env.GROQ_API_KEY.trim()}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "llama-3.3-70b-versatile",
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: text },
-            ],
-            temperature: 0.7,
-            response_format: { type: "json_object" },
-          }),
-        });
+        let candidateModels = [
+          "llama-3.1-8b-instant",
+          "qwen-qwq-32b",
+          "deepseek-r1-distill-llama-70b",
+          "gemma2-9b-it",
+        ];
 
-        if (groqRes.ok) {
-          const groqData = await groqRes.json();
-          const content = groqData.choices?.[0]?.message?.content;
-          if (content) {
-            return NextResponse.json(JSON.parse(content));
+        // Groq hesabındakı mövcud aktiv modelləri canlı yoxla
+        const modelsRes = await fetch("https://api.groq.com/openai/v1/models", {
+          headers: { "Authorization": `Bearer ${apiKey}` },
+        });
+        if (modelsRes.ok) {
+          const modelsData = await modelsRes.json();
+          const liveIds = (modelsData.data || [])
+            .map((m) => m.id)
+            .filter(
+              (id) =>
+                !id.includes("whisper") &&
+                !id.includes("guard") &&
+                !id.includes("tts") &&
+                !id.includes("playai")
+            );
+          if (liveIds.length > 0) {
+            candidateModels = liveIds;
           }
-        } else {
-          const errText = await groqRes.text();
-          groqError = `Groq (${groqRes.status}): ${errText}`;
+        }
+
+        for (const modelId of candidateModels) {
+          const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: modelId,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: text },
+              ],
+              temperature: 0.7,
+              response_format: { type: "json_object" },
+            }),
+          });
+
+          if (groqRes.ok) {
+            const groqData = await groqRes.json();
+            const content = groqData.choices?.[0]?.message?.content;
+            if (content) {
+              return NextResponse.json(JSON.parse(content));
+            }
+          } else {
+            const errText = await groqRes.text();
+            groqError = `Groq (${modelId} - ${groqRes.status}): ${errText}`;
+          }
         }
       } catch (err) {
         groqError = `Groq bağlantı xətası: ${err.message}`;
       }
     } else {
-      groqError = "GROQ_API_KEY Vercel Environment Variables bölməsində tapılmadı.";
+      groqError = "GROQ_API_KEY tapılmadı.";
     }
 
-    // 2. EHTİYAT MÜHƏRRİK: YALNIZ PULSUZ AÇIQ OLAN GEMINI FLASH MODELLƏRİ
+    // 2. EHTİYAT MÜHƏRRİK: GOOGLE GEMINI
     if (process.env.GEMINI_API_KEY) {
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
-      const geminiModels = [
-        "gemini-3.8-flash-lite-preview",
-        "gemini-3.8-flash",
-      ];
+      const geminiModels = ["gemini-3.8-flash-lite-preview", "gemini-3.8-flash"];
 
       for (const modelName of geminiModels) {
         try {
