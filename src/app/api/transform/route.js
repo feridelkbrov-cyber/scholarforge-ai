@@ -25,16 +25,20 @@ export async function POST(req) {
     const azRules = isAzerbaijani
       ? `
 AZƏRBAYCAN DİLİ ÜÇÜN XÜSUSİ QƏTİ QAYDALAR:
+- Əgər daxil edilən mətn ARTİQ Azərbaycan dilindədirsə, onu olduğu kimi kopyalama! Cümlələrin quruluşunu dəyiş, elmi sinonimlərdən və akademik ifadələrdən istifadə edərək mətni yüksək səviyyədə PARAFRAZ ET (yenidən ifadə et), amma əsas mənanı, faktları və elmi fikri 100% qoru! (Məsələn: "daim çalışır" -> "ardıcıl səylər göstərir", "çox zəruri vasitədir" -> "fundamental əhəmiyyət kəsb edən əsas vasitə kimi çıxış edir").
+- Başlıqları (qısa bölmə adlarını) mənasını saxlamaqla elmi üsluba uyğunlaşdır və ya səlis saxla, amma əsas abzasların cümlə strukturunu mütləq yenilə ki, plagiat və AI detektorlarından tam keçsin.
 - Qətiyyən Türkiyə türkcəsi sözləri və şəkilçiləri işlətmə! ("makinə", "məşin" YOX -> "maşın"; "geliştirildi" YOX -> "inkişaf etdirildi / yaradıldı"; "bilgisayar" YOX -> "kompüter"; "hesap" YOX -> "hesab"; "kullanan" YOX -> "istifadə edən").
 - Orijinal mətndəki skan/hərf xətalarını düzəlt: "Biaise Pascal" -> "Blez Paskal (Blaise Pascal)", "Passerine" -> "Paskalina (Pascaline)", "Liebniz" -> "Leybnits (Leibniz)", "Charles Babbage" -> "Çarlz Bebbic", "form England" -> "İngiltərədən", "paper taper" -> "kağız lent".
 - Elmi üslubda şəxssiz/məchul növ işlət və durğu işarələrinə ("ki" bağlayıcısından sonra vergül, ara sözlərdən sonra vergül, təriflərdə tire) tam əməl et.`
       : "";
 
-    const systemPrompt = `Sən yüksək ixtisaslı elmi tərcüməçi, filoloq-korrektor və Q1/Q2 jurnal redaktorusan.
+    const systemPrompt = `Sən yüksək ixtisaslı elmi redaktor, akademik parafraz mütəxəssisi, tərcüməçi və Q1/Q2 jurnal rəyçisisən.
 Sənə ${inputList.length} abzasdan ibarət JSON massivi ("paragraphs") verilir.
 
 TAPŞIRIQ:
-1. Massivdəki HƏR BİR abzası mənasına 100% uyğun şəkildə "${language}" dilinə tərcümə et.
+1. Hər bir abzası "${language}" dilində təqdim et:
+   - Əgər mətn başqa dildədirsə, "${language}" dilinə 100% dəqiq akademik tərcümə et.
+   - Əgər mətn ARTİQ "${language}" dilindədirsə, onu eyni cümlələrlə saxlama — mənanı və faktları 100% qorumaq şərtilə cümlə strukturlarını dəyiş, elmi üslubu dərinləşdir, leksik zənginlik qat (Akademik Parafraz / Rewriting).
 2. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
 3. Heç bir sözü və ya cümləni təkrarlama, durğu işarələrini qrammatik qaydalara uyğun qoy.
 4. Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır.
@@ -42,7 +46,7 @@ ${azRules}
 
 YALNIZ bu JSON formatında cavab ver:
 {
-  "translatedParagraphs": ["0-cı abzasın 100% düzgün tərcüməsi", "1-ci abzasın tərcüməsi"],
+  "translatedParagraphs": ["0-cı abzasın 100% məna qorunmaqla akademik redaktə edilmiş forması", "1-ci abzasın redaktə edilmiş forması"],
   "references": ["İstinad 1"],
   "latexCode": "${language} dilində qısa LaTeX kodu",
   "bibtex": "@article{...}",
@@ -69,7 +73,7 @@ YALNIZ bu JSON formatında cavab ver:
             model: modelName,
             generationConfig: {
               responseMimeType: "application/json",
-              temperature: 0.15,
+              temperature: 0.45,
             },
           });
           const result = await model.generateContent([systemPrompt, userPayload]);
@@ -86,7 +90,7 @@ YALNIZ bu JSON formatında cavab ver:
       return null;
     };
 
-    // 2. OPENROUTER (Qwen 2.5 72B, DeepSeek, Llama 3.3 70B)
+    // 2. OPENROUTER
     const tryOpenRouter = async () => {
       if (!process.env.OPENROUTER_API_KEY) return null;
       const apiKey = process.env.OPENROUTER_API_KEY.trim();
@@ -114,7 +118,7 @@ YALNIZ bu JSON formatında cavab ver:
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              temperature: 0.15,
+              temperature: 0.45,
               response_format: { type: "json_object" },
             }),
           });
@@ -138,7 +142,7 @@ YALNIZ bu JSON formatında cavab ver:
       return null;
     };
 
-    // 3. COHERE (Command R+ — Akademik üslub və durğu işarələri üzrə güclü model)
+    // 3. COHERE
     const tryCohere = async () => {
       if (!process.env.COHERE_API_KEY) return null;
       const apiKey = process.env.COHERE_API_KEY.trim();
@@ -158,7 +162,7 @@ YALNIZ bu JSON formatında cavab ver:
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              temperature: 0.15,
+              temperature: 0.45,
               response_format: { type: "json_object" },
             }),
           });
@@ -182,7 +186,7 @@ YALNIZ bu JSON formatında cavab ver:
       return null;
     };
 
-    // 4. GROQ (429 gözləmə və ikiqat korrektor keçidi ilə)
+    // 4. GROQ
     const callGroqWithRetry = async (apiKey, modelId, messages, temp) => {
       for (let retry = 0; retry < 2; retry++) {
         const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -259,14 +263,14 @@ YALNIZ bu JSON formatında cavab ver:
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              0.15
+              0.45
             );
 
             const content = groqData?.choices?.[0]?.message?.content;
             if (content) {
               const parsed = JSON.parse(content);
               if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
-                const proofPrompt = `Sən peşəkar ${language} dili filoloq-korrektorusan. Orijinal ("original") və ilkin tərcüməni ("draft") yoxla. Bütün qrammatik, orfoqrafik, durğu işarəsi və terminoloji səhvləri düzəlt.${azRules} Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} olmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
+                const proofPrompt = `Sən peşəkar ${language} dili filoloq-korrektorusan. Orijinal ("original") və yenidən işlənmiş mətni ("draft") müqayisə et: mənanın 100% qorunduğuna, cümlələrin akademik səviyyədə yeniləndiyinə və durğu işarələrinin düzgün qoyulduğuna əmin ol.${azRules} Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} olmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
 
                 try {
                   const proofData = await callGroqWithRetry(
@@ -282,7 +286,7 @@ YALNIZ bu JSON formatında cavab ver:
                         }),
                       },
                     ],
-                    0.1
+                    0.2
                   );
 
                   const proofContent = proofData?.choices?.[0]?.message?.content;
@@ -310,9 +314,6 @@ YALNIZ bu JSON formatında cavab ver:
       return null;
     };
 
-    // İCRA ARDICILLIĞI:
-    // Azərbaycan dili üçün: Gemini -> OpenRouter -> Cohere -> Groq
-    // Digər dillər üçün: OpenRouter -> Cohere -> Groq -> Gemini
     const pipeline = isAzerbaijani
       ? [tryGemini, tryOpenRouter, tryCohere, tryGroq]
       : [tryOpenRouter, tryCohere, tryGroq, tryGemini];
