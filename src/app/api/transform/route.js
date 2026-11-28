@@ -18,28 +18,36 @@ export async function POST(req) {
       );
     }
 
-    const systemPrompt = `Sən yüksək ixtisaslı elmi tərcüməçi, korrektor və Q1/Q2 jurnal redaktorusan.
+    const isAzerbaijani = language.toLowerCase().includes("azərbaycan");
+
+    const azRules = isAzerbaijani
+      ? `
+AZƏRBAYCAN DİLİ ÜÇÜN XÜSUSİ QƏTİ QAYDALAR:
+- Qətiyyən Türkiyə türkcəsi sözləri və şəkilçiləri işlətmə! ("makinə", "məşin" YOX -> "maşın"; "geliştirildi" YOX -> "inkişaf etdirildi / yaradıldı"; "bilgisayar" YOX -> "kompüter"; "hesap" YOX -> "hesab"; "kullanan" YOX -> "istifadə edən").
+- Orijinal ingilis mətnindəki skan/hərf xətalarını düzəlt: "Biaise Pascal" -> "Blez Paskal (Blaise Pascal)", "Passerine" -> "Paskalina (Pascaline)", "Liebniz" -> "Leybnits (Leibniz)", "Charles Babbage" -> "Çarlz Bebbic", "form England" -> "İngiltərədən", "paper taper" -> "kağız lent".
+- Elmi və ədəbi Azərbaycan dilinin orfoqrafiya və üslub normalarına 100% əməl et.`
+      : "";
+
+    const systemPrompt = `Sən yüksək ixtisaslı elmi tərcüməçi, filoloq-korrektor və Q1/Q2 jurnal redaktorusan.
 Sənə ${inputList.length} abzasdan ibarət JSON massivi ("paragraphs") verilir.
 
-İKİMƏRHƏLƏLİ QƏTİ TAPŞIRIQ:
-MƏRHƏLƏ 1 (Dəqiq Tərcümə): Hər abzası mənasına 100% uyğun şəkildə "${language}" dilinə tərcümə et.
-MƏRHƏLƏ 2 (Korrektura və Səhvlərin Düzəldilməsi):
-- Orijinal mətndəki hərf/skan səhvlərini düzəlt (məsələn: "Biaise Pascal" -> "Blaise Pascal", "Passerine" -> "Pascaline", "Liebniz" -> "Leibniz", "form England" -> "İngiltərədən", "paper taper" -> "kağız lent").
-- "${language}" dilinin orfoqrafiya və elmi terminologiya qaydalarına tam əməl et (məsələn: "Məşin" yox "Maşın", "kalkulyator" və s.).
-- Heç bir sözü və ya cümləni təkrarlama.
-- Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
-- Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır.
+TAPŞIRIQ:
+1. Massivdəki HƏR BİR abzası mənasına 100% uyğun şəkildə "${language}" dilinə tərcümə et.
+2. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
+3. Heç bir sözü və ya cümləni təkrarlama.
+4. Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır.
+${azRules}
 
 YALNIZ bu JSON formatında cavab ver:
 {
-  "translatedParagraphs": ["0-cı abzasın 100% düzgün, redaktə edilmiş tərcüməsi", "1-ci abzasın tərcüməsi"],
+  "translatedParagraphs": ["0-cı abzasın 100% düzgün tərcüməsi", "1-ci abzasın tərcüməsi"],
   "references": ["İstinad 1"],
   "latexCode": "${language} dilində qısa LaTeX kodu",
   "bibtex": "@article{...}",
   "audit": {
-    "humanScore": 97,
+    "humanScore": 98,
     "burstiness": "Yüksək",
-    "q1Readiness": 96,
+    "q1Readiness": 97,
     "reviewerNotes": ["Rəy 1"]
   }
 }`;
@@ -49,15 +57,44 @@ YALNIZ bu JSON formatında cavab ver:
     let groqError = null;
     let geminiError = null;
 
-    if (process.env.GROQ_API_KEY) {
+    // Gemini funksiyası (Azərbaycan dili üçün ən yüksək dəqiqlik)
+    const tryGemini = async () => {
+      if (!process.env.GEMINI_API_KEY) return null;
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
+      const geminiModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+
+      for (const modelName of geminiModels) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: modelName,
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.15,
+            },
+          });
+          const result = await model.generateContent([systemPrompt, userPayload]);
+          if (result) {
+            const parsed = JSON.parse(result.response.text());
+            if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length === inputList.length) {
+              return parsed;
+            }
+          }
+        } catch (err) {
+          geminiError = err.message;
+        }
+      }
+      return null;
+    };
+
+    // Groq funksiyası (İkiqat korrektor yoxlaması ilə)
+    const tryGroq = async () => {
+      if (!process.env.GROQ_API_KEY) {
+        groqError = "GROQ_API_KEY tapılmadı.";
+        return null;
+      }
       const apiKey = process.env.GROQ_API_KEY.trim();
       try {
-        let candidateModels = [
-          "qwen-qwq-32b",
-          "deepseek-r1-distill-llama-70b",
-          "llama-3.1-8b-instant",
-        ];
-
+        let candidateModels = ["qwen-qwq-32b", "deepseek-r1-distill-llama-70b", "llama-3.1-8b-instant"];
         const modelsRes = await fetch("https://api.groq.com/openai/v1/models", {
           headers: { "Authorization": `Bearer ${apiKey}` },
         });
@@ -88,7 +125,6 @@ YALNIZ bu JSON formatında cavab ver:
         }
 
         for (const modelId of candidateModels) {
-          // 1-ci Addım: Tərcümə
           const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
             method: "POST",
             headers: {
@@ -101,9 +137,8 @@ YALNIZ bu JSON formatında cavab ver:
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              temperature: 0.2,
-              frequency_penalty: 0.6,
-              presence_penalty: 0.3,
+              temperature: 0.15,
+              frequency_penalty: 0.5,
               response_format: { type: "json_object" },
             }),
           });
@@ -114,8 +149,8 @@ YALNIZ bu JSON formatında cavab ver:
             if (content) {
               const parsed = JSON.parse(content);
               if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
-                // 2-ci Addım: İkinci keçid (Korrektor yoxlaması)
-                const proofPrompt = `Sən peşəkar ${language} dili korrektoru və elmi redaktorsan. Aşağıdakı orijinal mətn ("original") və onun ilkin tərcüməsini ("draft") müqayisə et. Hər hansı hərf səhvini (məs: "Məşin" -> "Maşın", "Liebniz" -> "Leibniz", "Biaise" -> "Blaise"), məna yayınmasını və ya təkrarı düzəlt. Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} qalmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
+                // Korrektor keçidi
+                const proofPrompt = `Sən peşəkar ${language} dili filoloq-korrektorusan. Orijinal ("original") və ilkin tərcüməni ("draft") yoxla. Bütün qrammatik, orfoqrafik və terminoloji səhvləri düzəlt.${azRules} Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} olmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
 
                 try {
                   const proofRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -156,7 +191,7 @@ YALNIZ bu JSON formatında cavab ver:
                   }
                 } catch (_) {}
 
-                return NextResponse.json(parsed);
+                return parsed;
               }
             }
           } else {
@@ -167,35 +202,22 @@ YALNIZ bu JSON formatında cavab ver:
       } catch (err) {
         groqError = `Groq bağlantı xətası: ${err.message}`;
       }
+      return null;
+    };
+
+    // Azərbaycan dili üçün əvvəl Gemini-ni yoxla (ən təmiz dil keyfiyyəti), sonra Groq
+    if (isAzerbaijani) {
+      const gemResult = await tryGemini();
+      if (gemResult) return NextResponse.json(gemResult);
+
+      const groqResult = await tryGroq();
+      if (groqResult) return NextResponse.json(groqResult);
     } else {
-      groqError = "GROQ_API_KEY tapılmadı.";
-    }
+      const groqResult = await tryGroq();
+      if (groqResult) return NextResponse.json(groqResult);
 
-    // EHTİYAT GEMINI
-    if (process.env.GEMINI_API_KEY) {
-      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
-      const geminiModels = ["gemini-3.8-flash-lite-preview", "gemini-3.8-flash"];
-
-      for (const modelName of geminiModels) {
-        try {
-          const model = genAI.getGenerativeModel({
-            model: modelName,
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.2,
-            },
-          });
-          const result = await model.generateContent([systemPrompt, userPayload]);
-          if (result) {
-            const parsed = JSON.parse(result.response.text());
-            if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
-              return NextResponse.json(parsed);
-            }
-          }
-        } catch (err) {
-          geminiError = err.message;
-        }
-      }
+      const gemResult = await tryGemini();
+      if (gemResult) return NextResponse.json(gemResult);
     }
 
     throw new Error(`${groqError || ""} | Gemini: ${geminiError || "məşğuldur"}`);
