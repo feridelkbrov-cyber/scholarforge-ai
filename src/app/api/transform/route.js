@@ -27,7 +27,7 @@ export async function POST(req) {
 AZƏRBAYCAN DİLİ ÜÇÜN XÜSUSİ QƏTİ QAYDALAR:
 - Qətiyyən Türkiyə türkcəsi sözləri və şəkilçiləri işlətmə! ("makinə", "məşin" YOX -> "maşın"; "geliştirildi" YOX -> "inkişaf etdirildi / yaradıldı"; "bilgisayar" YOX -> "kompüter"; "hesap" YOX -> "hesab"; "kullanan" YOX -> "istifadə edən").
 - Orijinal mətndəki skan/hərf xətalarını düzəlt: "Biaise Pascal" -> "Blez Paskal (Blaise Pascal)", "Passerine" -> "Paskalina (Pascaline)", "Liebniz" -> "Leybnits (Leibniz)", "Charles Babbage" -> "Çarlz Bebbic", "form England" -> "İngiltərədən", "paper taper" -> "kağız lent".
-- Elmi və ədəbi Azərbaycan dilinin orfoqrafiya və üslub normalarına 100% əməl et.`
+- Elmi üslubda şəxssiz/məchul növ işlət və durğu işarələrinə ("ki" bağlayıcısından sonra vergül, ara sözlərdən sonra vergül, təriflərdə tire) tam əməl et.`
       : "";
 
     const systemPrompt = `Sən yüksək ixtisaslı elmi tərcüməçi, filoloq-korrektor və Q1/Q2 jurnal redaktorusan.
@@ -36,7 +36,7 @@ Sənə ${inputList.length} abzasdan ibarət JSON massivi ("paragraphs") verilir.
 TAPŞIRIQ:
 1. Massivdəki HƏR BİR abzası mənasına 100% uyğun şəkildə "${language}" dilinə tərcümə et.
 2. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
-3. Heç bir sözü və ya cümləni təkrarlama.
+3. Heç bir sözü və ya cümləni təkrarlama, durğu işarələrini qrammatik qaydalara uyğun qoy.
 4. Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır.
 ${azRules}
 
@@ -55,10 +55,9 @@ YALNIZ bu JSON formatında cavab ver:
 }`;
 
     const userPayload = JSON.stringify({ paragraphs: inputList });
+    const errors = [];
 
-    let groqError = null;
-    let geminiError = null;
-
+    // 1. GOOGLE GEMINI
     const tryGemini = async () => {
       if (!process.env.GEMINI_API_KEY) return null;
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
@@ -81,12 +80,109 @@ YALNIZ bu JSON formatında cavab ver:
             }
           }
         } catch (err) {
-          geminiError = err.message;
+          errors.push(`Gemini (${modelName}): ${err.message}`);
         }
       }
       return null;
     };
 
+    // 2. OPENROUTER (Qwen 2.5 72B, DeepSeek, Llama 3.3 70B)
+    const tryOpenRouter = async () => {
+      if (!process.env.OPENROUTER_API_KEY) return null;
+      const apiKey = process.env.OPENROUTER_API_KEY.trim();
+      const orModels = [
+        "qwen/qwen-2.5-72b-instruct",
+        "deepseek/deepseek-chat",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "google/gemma-2-27b-it:free",
+        "openrouter/auto",
+      ];
+
+      for (const modelId of orModels) {
+        try {
+          const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+              "HTTP-Referer": "https://scholarforge-ai-murex.vercel.app",
+              "X-Title": "ScholarForge AI",
+            },
+            body: JSON.stringify({
+              model: modelId,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userPayload },
+              ],
+              temperature: 0.15,
+              response_format: { type: "json_object" },
+            }),
+          });
+
+          if (res.ok) {
+            const data = await res.json();
+            const raw = data.choices?.[0]?.message?.content || "";
+            const cleaned = raw.replace(/```json\s*|```/g, "").trim();
+            const parsed = JSON.parse(cleaned);
+            if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length === inputList.length) {
+              return parsed;
+            }
+          } else {
+            const errText = await res.text();
+            errors.push(`OpenRouter (${modelId} - ${res.status}): ${errText.slice(0, 120)}`);
+          }
+        } catch (err) {
+          errors.push(`OpenRouter (${modelId}): ${err.message}`);
+        }
+      }
+      return null;
+    };
+
+    // 3. COHERE (Command R+ — Akademik üslub və durğu işarələri üzrə güclü model)
+    const tryCohere = async () => {
+      if (!process.env.COHERE_API_KEY) return null;
+      const apiKey = process.env.COHERE_API_KEY.trim();
+      const cohereModels = ["command-r-plus-08-2024", "command-r-plus", "command-r-08-2024"];
+
+      for (const modelId of cohereModels) {
+        try {
+          const res = await fetch("https://api.cohere.com/v2/chat", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: modelId,
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userPayload },
+              ],
+              temperature: 0.15,
+              response_format: { type: "json_object" },
+            }),
+          });
+
+          if (res.ok) {
+            const data = await res.json();
+            const raw = data.message?.content?.[0]?.text || "";
+            const cleaned = raw.replace(/```json\s*|```/g, "").trim();
+            const parsed = JSON.parse(cleaned);
+            if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length === inputList.length) {
+              return parsed;
+            }
+          } else {
+            const errText = await res.text();
+            errors.push(`Cohere (${modelId} - ${res.status}): ${errText.slice(0, 120)}`);
+          }
+        } catch (err) {
+          errors.push(`Cohere (${modelId}): ${err.message}`);
+        }
+      }
+      return null;
+    };
+
+    // 4. GROQ (429 gözləmə və ikiqat korrektor keçidi ilə)
     const callGroqWithRetry = async (apiKey, modelId, messages, temp) => {
       for (let retry = 0; retry < 2; retry++) {
         const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -104,28 +200,21 @@ YALNIZ bu JSON formatında cavab ver:
           }),
         });
 
-        if (res.ok) {
-          return await res.json();
-        }
+        if (res.ok) return await res.json();
 
         const errText = await res.text();
-        // Əgər 429 (dəqiqəlik token limiti) gələrsə, mesajdakı saniyə qədər gözlə və təkrar yoxla
         if (res.status === 429 && retry === 0) {
           const matchSec = errText.match(/try again in ([0-9.]+)s/i);
           const sleepMs = matchSec ? Math.min(Math.ceil(parseFloat(matchSec[1]) * 1000) + 1000, 22000) : 18000;
           await wait(sleepMs);
           continue;
         }
-
-        throw new Error(`Groq (${modelId} - ${res.status}): ${errText}`);
+        throw new Error(`Groq (${modelId} - ${res.status}): ${errText.slice(0, 120)}`);
       }
     };
 
     const tryGroq = async () => {
-      if (!process.env.GROQ_API_KEY) {
-        groqError = "GROQ_API_KEY tapılmadı.";
-        return null;
-      }
+      if (!process.env.GROQ_API_KEY) return null;
       const apiKey = process.env.GROQ_API_KEY.trim();
       try {
         let candidateModels = ["qwen-qwq-32b", "deepseek-r1-distill-llama-70b", "llama-3.1-8b-instant"];
@@ -177,8 +266,7 @@ YALNIZ bu JSON formatında cavab ver:
             if (content) {
               const parsed = JSON.parse(content);
               if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
-                // Korrektor keçidi
-                const proofPrompt = `Sən peşəkar ${language} dili filoloq-korrektorusan. Orijinal ("original") və ilkin tərcüməni ("draft") yoxla. Bütün qrammatik, orfoqrafik və terminoloji səhvləri düzəlt.${azRules} Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} olmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
+                const proofPrompt = `Sən peşəkar ${language} dili filoloq-korrektorusan. Orijinal ("original") və ilkin tərcüməni ("draft") yoxla. Bütün qrammatik, orfoqrafik, durğu işarəsi və terminoloji səhvləri düzəlt.${azRules} Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} olmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
 
                 try {
                   const proofData = await callGroqWithRetry(
@@ -213,30 +301,30 @@ YALNIZ bu JSON formatında cavab ver:
               }
             }
           } catch (err) {
-            groqError = err.message;
+            errors.push(err.message);
           }
         }
       } catch (err) {
-        groqError = `Groq bağlantı xətası: ${err.message}`;
+        errors.push(`Groq bağlantı xətası: ${err.message}`);
       }
       return null;
     };
 
-    if (isAzerbaijani) {
-      const gemResult = await tryGemini();
-      if (gemResult) return NextResponse.json(gemResult);
+    // İCRA ARDICILLIĞI:
+    // Azərbaycan dili üçün: Gemini -> OpenRouter -> Cohere -> Groq
+    // Digər dillər üçün: OpenRouter -> Cohere -> Groq -> Gemini
+    const pipeline = isAzerbaijani
+      ? [tryGemini, tryOpenRouter, tryCohere, tryGroq]
+      : [tryOpenRouter, tryCohere, tryGroq, tryGemini];
 
-      const groqResult = await tryGroq();
-      if (groqResult) return NextResponse.json(groqResult);
-    } else {
-      const groqResult = await tryGroq();
-      if (groqResult) return NextResponse.json(groqResult);
-
-      const gemResult = await tryGemini();
-      if (gemResult) return NextResponse.json(gemResult);
+    for (const engine of pipeline) {
+      const result = await engine();
+      if (result) {
+        return NextResponse.json(result);
+      }
     }
 
-    throw new Error(`${groqError || ""} | Gemini: ${geminiError || "məşğuldur"}`);
+    throw new Error(errors.slice(0, 3).join(" | ") || "Bütün AI mühərrikləri hazırda məşğuldur.");
   } catch (error) {
     return NextResponse.json(
       { error: `Xəta: ${error.message || "Naməlum server xətası"}` },
