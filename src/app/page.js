@@ -92,7 +92,7 @@ export default function ScholarForgePage() {
     return false;
   };
 
-  const splitArrayIntoChunks = (arr, maxChars = 700) => {
+  const splitArrayIntoChunks = (arr, maxChars = 2000) => {
     const chunks = [];
     let current = [];
     let currentLen = 0;
@@ -180,7 +180,7 @@ export default function ScholarForgePage() {
         ? paragraphList
         : inputText.split(/\n+/).filter((l) => l.trim());
 
-    const chunks = splitArrayIntoChunks(sourceArray, 700);
+    const chunks = splitArrayIntoChunks(sourceArray, 2000);
     let allTranslatedParagraphs = [];
     let combinedRefs = [];
     let combinedLatex = [];
