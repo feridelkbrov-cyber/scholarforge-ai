@@ -18,24 +18,28 @@ export async function POST(req) {
       );
     }
 
-    const systemPrompt = `Sən peşəkar elmi tərcüməçi və Q1/Q2 jurnal redaktorusan.
+    const systemPrompt = `Sən yüksək ixtisaslı elmi tərcüməçi, korrektor və Q1/Q2 jurnal redaktorusan.
 Sənə ${inputList.length} abzasdan ibarət JSON massivi ("paragraphs") verilir.
-QƏTİ QAYDALAR:
-1. Hər bir abzası DƏQİQ mənasına uyğun şəkildə "${language}" dilinə tərcümə et. Xüsusi adları və terminləri qarışdırma (məsələn, Pascal-ı Pascal kimi, Leibniz-i Leibniz kimi saxla, "Analytical Engine" ifadəsini "Analitik Maşın" kimi düzgün tərcümə et).
-2. Heç bir sözü və ya ifadəni təkrarlama! Təbii, səlis və akademik cümlələr qur.
-3. Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
-4. Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır. Hər indeks öz orijinal abzasının tərcüməsi olmalıdır.
+
+İKİMƏRHƏLƏLİ QƏTİ TAPŞIRIQ:
+MƏRHƏLƏ 1 (Dəqiq Tərcümə): Hər abzası mənasına 100% uyğun şəkildə "${language}" dilinə tərcümə et.
+MƏRHƏLƏ 2 (Korrektura və Səhvlərin Düzəldilməsi):
+- Orijinal mətndəki hərf/skan səhvlərini düzəlt (məsələn: "Biaise Pascal" -> "Blaise Pascal", "Passerine" -> "Pascaline", "Liebniz" -> "Leibniz", "form England" -> "İngiltərədən", "paper taper" -> "kağız lent").
+- "${language}" dilinin orfoqrafiya və elmi terminologiya qaydalarına tam əməl et (məsələn: "Məşin" yox "Maşın", "kalkulyator" və s.).
+- Heç bir sözü və ya cümləni təkrarlama.
+- Mətni "${journal}" standartına, "${citationStyle}" istinad üslubuna (${humanizeLevel}) uyğunlaşdır.
+- Cavabdakı "translatedParagraphs" massivinin uzunluğu DƏQİQ ${inputList.length} olmalıdır.
 
 YALNIZ bu JSON formatında cavab ver:
 {
-  "translatedParagraphs": ["0-cı abzasın dəqiq tərcüməsi", "1-ci abzasın dəqiq tərcüməsi"],
+  "translatedParagraphs": ["0-cı abzasın 100% düzgün, redaktə edilmiş tərcüməsi", "1-ci abzasın tərcüməsi"],
   "references": ["İstinad 1"],
   "latexCode": "${language} dilində qısa LaTeX kodu",
   "bibtex": "@article{...}",
   "audit": {
-    "humanScore": 96,
+    "humanScore": 97,
     "burstiness": "Yüksək",
-    "q1Readiness": 94,
+    "q1Readiness": 96,
     "reviewerNotes": ["Rəy 1"]
   }
 }`;
@@ -45,7 +49,6 @@ YALNIZ bu JSON formatında cavab ver:
     let groqError = null;
     let geminiError = null;
 
-    // 1. GROQ (Ən güclü modelləri ön sıraya alırıq)
     if (process.env.GROQ_API_KEY) {
       const apiKey = process.env.GROQ_API_KEY.trim();
       try {
@@ -72,11 +75,10 @@ YALNIZ bu JSON formatında cavab ver:
             );
 
           if (liveIds.length > 0) {
-            // Böyük modelləri (70b, 32b, 120b, qwen, deepseek, llama-4) ən başa çək, 8b-ni sona at
             liveIds.sort((a, b) => {
               const score = (name) => {
-                if (name.includes("70b") || name.includes("120b") || name.includes("qwen") || name.includes("deepseek") || name.includes("llama-4")) return 0;
-                if (name.includes("24b") || name.includes("27b") || name.includes("32b") || name.includes("versatile")) return 1;
+                if (name.includes("120b") || name.includes("70b") || name.includes("qwen") || name.includes("deepseek") || name.includes("llama-4")) return 0;
+                if (name.includes("32b") || name.includes("27b") || name.includes("24b") || name.includes("versatile")) return 1;
                 return 2;
               };
               return score(a) - score(b);
@@ -86,6 +88,7 @@ YALNIZ bu JSON formatında cavab ver:
         }
 
         for (const modelId of candidateModels) {
+          // 1-ci Addım: Tərcümə
           const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
             method: "POST",
             headers: {
@@ -98,7 +101,7 @@ YALNIZ bu JSON formatında cavab ver:
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userPayload },
               ],
-              temperature: 0.3,
+              temperature: 0.2,
               frequency_penalty: 0.6,
               presence_penalty: 0.3,
               response_format: { type: "json_object" },
@@ -111,6 +114,48 @@ YALNIZ bu JSON formatında cavab ver:
             if (content) {
               const parsed = JSON.parse(content);
               if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
+                // 2-ci Addım: İkinci keçid (Korrektor yoxlaması)
+                const proofPrompt = `Sən peşəkar ${language} dili korrektoru və elmi redaktorsan. Aşağıdakı orijinal mətn ("original") və onun ilkin tərcüməsini ("draft") müqayisə et. Hər hansı hərf səhvini (məs: "Məşin" -> "Maşın", "Liebniz" -> "Leibniz", "Biaise" -> "Blaise"), məna yayınmasını və ya təkrarı düzəlt. Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} qalmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
+
+                try {
+                  const proofRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                      "Authorization": `Bearer ${apiKey}`,
+                      "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                      model: modelId,
+                      messages: [
+                        { role: "system", content: proofPrompt },
+                        {
+                          role: "user",
+                          content: JSON.stringify({
+                            original: inputList,
+                            draft: parsed.translatedParagraphs,
+                          }),
+                        },
+                      ],
+                      temperature: 0.1,
+                      response_format: { type: "json_object" },
+                    }),
+                  });
+
+                  if (proofRes.ok) {
+                    const proofData = await proofRes.json();
+                    const proofContent = proofData.choices?.[0]?.message?.content;
+                    if (proofContent) {
+                      const proofParsed = JSON.parse(proofContent);
+                      if (
+                        Array.isArray(proofParsed.corrected) &&
+                        proofParsed.corrected.length === parsed.translatedParagraphs.length
+                      ) {
+                        parsed.translatedParagraphs = proofParsed.corrected;
+                      }
+                    }
+                  }
+                } catch (_) {}
+
                 return NextResponse.json(parsed);
               }
             }
@@ -126,7 +171,7 @@ YALNIZ bu JSON formatında cavab ver:
       groqError = "GROQ_API_KEY tapılmadı.";
     }
 
-    // 2. EHTİYAT GEMINI
+    // EHTİYAT GEMINI
     if (process.env.GEMINI_API_KEY) {
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
       const geminiModels = ["gemini-3.8-flash-lite-preview", "gemini-3.8-flash"];
@@ -137,7 +182,7 @@ YALNIZ bu JSON formatında cavab ver:
             model: modelName,
             generationConfig: {
               responseMimeType: "application/json",
-              temperature: 0.3,
+              temperature: 0.2,
             },
           });
           const result = await model.generateContent([systemPrompt, userPayload]);
