@@ -319,4 +319,453 @@ export default function ScholarForgePage() {
             anchor.parentNode.replaceChild(inline, anchor);
           }
 
-          const paragraphs = Array.from(xmlDoc.getElementsByTag
+          const paragraphs = Array.from(xmlDoc.getElementsByTagName("w:p"));
+          let pIndex = 0;
+
+          for (const p of paragraphs) {
+            if (isInsideTable(p) || isInsideTextBox(p)) continue;
+
+            const hasDrawing =
+              p.getElementsByTagName("w:drawing").length > 0 ||
+              p.getElementsByTagName("w:pict").length > 0;
+
+            const tNodes = Array.from(p.getElementsByTagName("w:t")).filter(
+              (t) => !isInsideTextBox(t)
+            );
+            const fullText = tNodes.map((t) => t.textContent).join("").trim();
+
+            if (hasDrawing && fullText.length === 0) {
+              let pPr = p.getElementsByTagName("w:pPr")[0];
+              if (!pPr) {
+                pPr = xmlDoc.createElementNS(W_NS, "w:pPr");
+                p.insertBefore(pPr, p.firstChild);
+              }
+              let jc = pPr.getElementsByTagName("w:jc")[0];
+              if (!jc) {
+                jc = xmlDoc.createElementNS(W_NS, "w:jc");
+                pPr.appendChild(jc);
+              }
+              jc.setAttribute("w:val", "center");
+
+              let spacing = pPr.getElementsByTagName("w:spacing")[0];
+              if (!spacing) {
+                spacing = xmlDoc.createElementNS(W_NS, "w:spacing");
+                pPr.appendChild(spacing);
+              }
+              spacing.setAttribute("w:before", "160");
+              spacing.setAttribute("w:after", "160");
+              spacing.setAttribute("w:line", "240");
+              spacing.setAttribute("w:lineRule", "auto");
+              continue;
+            }
+
+            if (fullText.length > 0) {
+              const newText =
+                translatedList[pIndex] !== undefined ? translatedList[pIndex] : fullText;
+
+              const runs = Array.from(p.getElementsByTagName("w:r")).filter(
+                (r) => !isInsideTextBox(r)
+              );
+              const isHeading =
+                !hasDrawing &&
+                (runs.some((r) => r.getElementsByTagName("w:b").length > 0) ||
+                  (newText.length < 95 && !newText.endsWith(".")));
+
+              let pPr = p.getElementsByTagName("w:pPr")[0];
+              if (!pPr) {
+                pPr = xmlDoc.createElementNS(W_NS, "w:pPr");
+                p.insertBefore(pPr, p.firstChild);
+              }
+
+              let jc = pPr.getElementsByTagName("w:jc")[0];
+              const oldAlign = jc ? jc.getAttribute("w:val") : null;
+              if (!jc) {
+                jc = xmlDoc.createElementNS(W_NS, "w:jc");
+                pPr.appendChild(jc);
+              }
+              if (hasDrawing) {
+                jc.setAttribute("w:val", "center");
+              } else if (isHeading && oldAlign === "center") {
+                jc.setAttribute("w:val", "center");
+              } else if (isHeading) {
+                jc.setAttribute("w:val", oldAlign || "left");
+              } else {
+                jc.setAttribute("w:val", "both");
+              }
+
+              let spacing = pPr.getElementsByTagName("w:spacing")[0];
+              if (!spacing) {
+                spacing = xmlDoc.createElementNS(W_NS, "w:spacing");
+                pPr.appendChild(spacing);
+              }
+              spacing.setAttribute("w:line", hasDrawing ? "240" : spec.lineSpacing);
+              spacing.setAttribute("w:lineRule", "auto");
+              spacing.setAttribute("w:after", isHeading ? "160" : "120");
+              if (isHeading) spacing.setAttribute("w:before", "240");
+
+              if (!isHeading && !hasDrawing) {
+                let ind = pPr.getElementsByTagName("w:ind")[0];
+                if (!ind) {
+                  ind = xmlDoc.createElementNS(W_NS, "w:ind");
+                  pPr.appendChild(ind);
+                }
+                ind.setAttribute("w:firstLine", spec.firstLineIndent);
+              }
+
+              let targetRun =
+                runs.find(
+                  (r) =>
+                    r.getElementsByTagName("w:t").length > 0 &&
+                    r.getElementsByTagName("w:drawing").length === 0
+                ) || runs.find((r) => r.getElementsByTagName("w:t").length > 0);
+
+              if (targetRun) {
+                let rPr = targetRun.getElementsByTagName("w:rPr")[0];
+                if (!rPr) {
+                  rPr = xmlDoc.createElementNS(W_NS, "w:rPr");
+                  targetRun.insertBefore(rPr, targetRun.firstChild);
+                }
+
+                let rFonts = rPr.getElementsByTagName("w:rFonts")[0];
+                if (!rFonts) {
+                  rFonts = xmlDoc.createElementNS(W_NS, "w:rFonts");
+                  rPr.appendChild(rFonts);
+                }
+                rFonts.setAttribute("w:ascii", spec.font);
+                rFonts.setAttribute("w:hAnsi", spec.font);
+                rFonts.setAttribute("w:cs", spec.font);
+
+                const targetSize = isHeading ? spec.headingSizeHalfPt : spec.bodySizeHalfPt;
+                let sz = rPr.getElementsByTagName("w:sz")[0];
+                if (!sz) {
+                  sz = xmlDoc.createElementNS(W_NS, "w:sz");
+                  rPr.appendChild(sz);
+                }
+                sz.setAttribute("w:val", targetSize);
+
+                let szCs = rPr.getElementsByTagName("w:szCs")[0];
+                if (!szCs) {
+                  szCs = xmlDoc.createElementNS(W_NS, "w:szCs");
+                  rPr.appendChild(szCs);
+                }
+                szCs.setAttribute("w:val", targetSize);
+
+                if (isHeading && rPr.getElementsByTagName("w:b").length === 0) {
+                  const bEl = xmlDoc.createElementNS(W_NS, "w:b");
+                  rPr.appendChild(bEl);
+                }
+
+                const bestT = targetRun.getElementsByTagName("w:t")[0];
+                if (bestT) {
+                  bestT.setAttribute("xml:space", "preserve");
+                  bestT.textContent = newText;
+                }
+
+                for (const r of runs) {
+                  if (r === targetRun) continue;
+                  const rTs = Array.from(r.getElementsByTagName("w:t")).filter(
+                    (t) => !isInsideTextBox(t)
+                  );
+                  for (const t of rTs) {
+                    t.textContent = "";
+                  }
+                }
+              }
+
+              pIndex++;
+            }
+          }
+
+          const serializer = new XMLSerializer();
+          const updatedXml = serializer.serializeToString(xmlDoc);
+          zip.file("word/document.xml", updatedXml);
+          blob = await zip.generateAsync({
+            type: "blob",
+            mimeType:
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          });
+        }
+      } catch (e) {
+        console.error("XML formatlanarkən xəta:", e);
+      }
+    }
+
+    if (!blob) {
+      const paragraphs = translatedList.map(
+        (line) =>
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: line,
+                font: spec.font,
+                size: Number(spec.bodySizeHalfPt),
+              }),
+            ],
+            spacing: { after: 200, line: Number(spec.lineSpacing) },
+          })
+      );
+
+      const refParagraphs =
+        result.references?.length > 0
+          ? [
+              new Paragraph({
+                text: "References",
+                heading: HeadingLevel.HEADING_2,
+                spacing: { before: 300, after: 150 },
+              }),
+              ...result.references.map(
+                (ref) =>
+                  new Paragraph({
+                    children: [
+                      new TextRun({
+                        text: ref,
+                        font: spec.font,
+                        size: Number(spec.bodySizeHalfPt),
+                      }),
+                    ],
+                    spacing: { after: 120 },
+                  })
+              ),
+            ]
+          : [];
+
+      const doc = new Document({
+        sections: [{ properties: {}, children: [...paragraphs, ...refParagraphs] }],
+      });
+      blob = await Packer.toBlob(doc);
+    }
+
+    const outName = fileName ? `Q1_Q2_${fileName}` : "ScholarForge_Article.docx";
+    const file = new File([blob], outName, {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: outName });
+        return;
+      } catch (e) {}
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  const copyToClipboard = (content) => {
+    navigator.clipboard.writeText(content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const downloadFile = (content, filename) => {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  return (
+    <div style={{ backgroundColor: "#020617", color: "#f1f5f9", minHeight: "100vh", padding: "20px", fontFamily: "sans-serif" }}>
+      <div style={{ maxWidth: "1100px", margin: "0 auto" }}>
+        <header style={{ borderBottom: "1px solid #1e293b", paddingBottom: "16px", marginBottom: "24px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
+          <div>
+            <h1 style={{ fontSize: "24px", fontWeight: "bold", color: "#818cf8", margin: 0 }}>
+              ScholarForge AI — Q1/Q2 Akademik Redaktor
+            </h1>
+            <p style={{ color: "#94a3b8", fontSize: "13px", marginTop: "4px" }}>
+              Məqalə və dissertasiyaların jurnal standartlarına çevrilməsi və Anti-AI insan üslubu mühərriki
+            </p>
+          </div>
+          <div style={{ backgroundColor: "#064e3b", border: "1px solid #059669", padding: "6px 12px", borderRadius: "999px", color: "#6ee7b7", fontSize: "12px", display: "flex", alignItems: "center", gap: "6px" }}>
+            <ShieldCheck size={16} />
+            <span>Anti-AI Burstiness Aktivdir</span>
+          </div>
+        </header>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px", marginBottom: "20px", backgroundColor: "#0f172a", padding: "16px", borderRadius: "12px", border: "1px solid #1e293b" }}>
+          <div>
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>Hədəf Jurnal Standartı</label>
+            <select value={journal} onChange={(e) => setJournal(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
+              <option>Q1 IEEE Transactions</option>
+              <option>Q1 Elsevier (ScienceDirect)</option>
+              <option>Q2 Springer Nature</option>
+              <option>Azərbaycan AAK Dissertasiya Standartı</option>
+            </select>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>İstinad Sistemi</label>
+            <select value={citationStyle} onChange={(e) => setCitationStyle(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
+              <option>IEEE [1]</option>
+              <option>APA 7th (Müəllif, İl)</option>
+              <option>Harvard</option>
+              <option>Vancouver</option>
+              <option>Chicago</option>
+            </select>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>Çıxış Dili</label>
+            <select value={language} onChange={(e) => setLanguage(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
+              <option>Akademik İngilis dili</option>
+              <option>Azərbaycan elmi dili</option>
+              <option>Türk akademik dili</option>
+              <option>Rus elmi dili</option>
+            </select>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "12px", color: "#94a3b8", marginBottom: "4px" }}>İnsan Üslubu Səviyyəsi</label>
+            <select value={humanizeLevel} onChange={(e) => setHumanizeLevel(e.target.value)} style={{ width: "100%", backgroundColor: "#1e293b", color: "#fff", border: "1px solid #334155", borderRadius: "8px", padding: "8px", fontSize: "13px" }}>
+              <option>Maksimum (Turnitin/GPTZero Keçidi)</option>
+              <option>Balanslı Akademik</option>
+            </select>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "20px" }}>
+          <div style={{ backgroundColor: "#0f172a", border: "1px solid #1e293b", borderRadius: "12px", padding: "16px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+              <span style={{ fontSize: "14px", fontWeight: "600", display: "flex", alignItems: "center", gap: "6px" }}>
+                <FileText size={16} color="#818cf8" /> İlkin Mətn və ya Word Faylı
+              </span>
+              <input ref={fileInputRef} type="file" accept=".docx" onChange={handleDocxUpload} style={{ display: "none" }} />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={readingDocx}
+                style={{ backgroundColor: "#312e81", color: "#c7d2fe", border: "1px solid #4338ca", padding: "6px 12px", borderRadius: "8px", fontSize: "12px", cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}
+              >
+                <Upload size={14} />
+                {readingDocx ? "Oxunur..." : "Word (.docx) Yüklə"}
+              </button>
+            </div>
+
+            {fileName && (
+              <div style={{ marginBottom: "8px", fontSize: "12px", color: "#34d399", backgroundColor: "#064e3b", padding: "6px 10px", borderRadius: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                <FileCheck2 size={14} />
+                <span>Yükləndi: {fileName} ({paragraphList.length} abzas — 100% tərcümə, sabit şəkil və jurnal formatı)</span>
+              </div>
+            )}
+
+            <textarea
+              value={inputText}
+              onChange={(e) => {
+                setInputText(e.target.value);
+                setParagraphList([]);
+              }}
+              placeholder="Yuxarıdakı düymədən .docx faylı seçin və ya mətni buraya yapışdırın..."
+              style={{ width: "100%", height: "300px", backgroundColor: "#020617", color: "#e2e8f0", border: "1px solid #1e293b", borderRadius: "8px", padding: "12px", fontSize: "13px", resize: "none", boxSizing: "border-box" }}
+            />
+
+            <button
+              onClick={handleTransform}
+              disabled={loading || !inputText.trim()}
+              style={{ marginTop: "12px", width: "100%", backgroundColor: loading ? "#334155" : "#4f46e5", color: "#fff", fontWeight: "600", padding: "12px", borderRadius: "8px", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", fontSize: "14px" }}
+            >
+              <Sparkles size={16} />
+              {loading ? progressText || "Emal edilir..." : "Jurnal Standartına Çevir və Tərcümə Et"}
+            </button>
+          </div>
+
+          <div style={{ backgroundColor: "#0f172a", border: "1px solid #1e293b", borderRadius: "12px", padding: "16px" }}>
+            {!result ? (
+              <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#64748b", textAlign: "center", padding: "60px 20px" }}>
+                <BookOpen size={40} style={{ opacity: 0.4, marginBottom: "10px" }} />
+                <p style={{ fontSize: "13px" }}>Çevrilmiş məqalə, istinad siyahısı, hazır Word (.docx) və AI detektor hesabatı burada görünəcək.</p>
+              </div>
+            ) : (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", marginBottom: "12px" }}>
+                  <div style={{ backgroundColor: "#020617", padding: "10px", borderRadius: "8px", border: "1px solid #1e293b" }}>
+                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>İnsan Yazısı</div>
+                    <div style={{ fontSize: "18px", fontWeight: "bold", color: "#34d399" }}>{formatScore(result.audit?.humanScore)}%</div>
+                  </div>
+                  <div style={{ backgroundColor: "#020617", padding: "10px", borderRadius: "8px", border: "1px solid #1e293b" }}>
+                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>Jurnal Uyğunluğu</div>
+                    <div style={{ fontSize: "18px", fontWeight: "bold", color: "#22d3ee" }}>{formatScore(result.audit?.q1Readiness)}%</div>
+                  </div>
+                  <div style={{ backgroundColor: "#020617", padding: "10px", borderRadius: "8px", border: "1px solid #1e293b" }}>
+                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>Cümlə Ritmi</div>
+                    <div style={{ fontSize: "12px", fontWeight: "600", color: "#818cf8", marginTop: "4px" }}>{result.audit?.burstiness}</div>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", gap: "6px", borderBottom: "1px solid #1e293b", paddingBottom: "8px", marginBottom: "10px", flexWrap: "wrap" }}>
+                  <button onClick={() => setActiveTab("article")} style={{ padding: "6px 10px", borderRadius: "6px", border: "none", fontSize: "12px", cursor: "pointer", backgroundColor: activeTab === "article" ? "#4f46e5" : "#1e293b", color: "#fff" }}>
+                    Hazır Mətn & İstinadlar
+                  </button>
+                  <button onClick={() => setActiveTab("latex")} style={{ padding: "6px 10px", borderRadius: "6px", border: "none", fontSize: "12px", cursor: "pointer", backgroundColor: activeTab === "latex" ? "#4f46e5" : "#1e293b", color: "#fff", display: "flex", alignItems: "center", gap: "4px" }}>
+                    <Code2 size={14} /> LaTeX & BibTeX
+                  </button>
+                  <button onClick={() => setActiveTab("review")} style={{ padding: "6px 10px", borderRadius: "6px", border: "none", fontSize: "12px", cursor: "pointer", backgroundColor: activeTab === "review" ? "#4f46e5" : "#1e293b", color: "#fff" }}>
+                    Rəyçi Auditi
+                  </button>
+                </div>
+
+                <div style={{ height: "240px", overflowY: "auto", backgroundColor: "#020617", padding: "12px", borderRadius: "8px", border: "1px solid #1e293b", fontSize: "13px", lineHeight: "1.6" }}>
+                  {activeTab === "article" && (
+                    <>
+                      <p style={{ whiteSpace: "pre-line", margin: 0 }}>{result.transformedText}</p>
+                      {result.references?.length > 0 && (
+                        <div style={{ borderTop: "1px solid #1e293b", marginTop: "12px", paddingTop: "10px" }}>
+                          <h4 style={{ fontSize: "12px", color: "#818cf8", marginBottom: "6px" }}>Formatlanmış Ədəbiyyat Siyahısı:</h4>
+                          <ul style={{ paddingLeft: "18px", fontSize: "12px", color: "#cbd5e1" }}>
+                            {result.references.map((ref, idx) => (
+                              <li key={idx}>{ref}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {activeTab === "latex" && (
+                    <pre style={{ fontSize: "12px", color: "#67e8f9", whiteSpace: "pre-wrap", margin: 0 }}>
+                      {result.latexCode}{"\n\n% --- BIBTEX ---\n"}{result.bibtex}
+                    </pre>
+                  )}
+
+                  {activeTab === "review" && (
+                    <div>
+                      <h4 style={{ fontSize: "12px", color: "#fbbf24", marginBottom: "6px" }}>Q1/Q2 Rəyçi Qeydləri:</h4>
+                      <ul style={{ paddingLeft: "18px", fontSize: "12px", color: "#cbd5e1" }}>
+                        {result.audit?.reviewerNotes?.map((note, idx) => (
+                          <li key={idx}>{note}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px", marginTop: "12px" }}>
+                  <button onClick={() => copyToClipboard(activeTab === "latex" ? result.latexCode : result.transformedText)} style={{ backgroundColor: "#1e293b", color: "#fff", padding: "8px", borderRadius: "8px", border: "none", fontSize: "12px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                    {copied ? <Check size={14} color="#34d399" /> : <Copy size={14} />}
+                    {copied ? "Kopyalandı" : "Kopyala"}
+                  </button>
+                  <button onClick={downloadAsDocx} style={{ backgroundColor: "#047857", color: "#fff", padding: "8px", borderRadius: "8px", border: "none", fontSize: "12px", fontWeight: "600", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                    <Download size={14} /> .DOCX Yüklə
+                  </button>
+                  <button onClick={() => downloadFile(result.latexCode, "paper.tex")} style={{ backgroundColor: "#1e293b", color: "#fff", padding: "8px", borderRadius: "8px", border: "none", fontSize: "12px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "4px" }}>
+                    <Download size={14} /> .TEX Yüklə
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
