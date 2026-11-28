@@ -57,11 +57,11 @@ YALNIZ bu JSON formatında cavab ver:
     let groqError = null;
     let geminiError = null;
 
-    // Gemini funksiyası (Azərbaycan dili üçün ən yüksək dəqiqlik)
+    // Gemini funksiyası (Hesabda aktiv olan 3.8 modelləri ilə)
     const tryGemini = async () => {
       if (!process.env.GEMINI_API_KEY) return null;
       const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim());
-      const geminiModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+      const geminiModels = ["gemini-3.8-flash-lite-preview", "gemini-3.8-flash"];
 
       for (const modelName of geminiModels) {
         try {
@@ -86,7 +86,7 @@ YALNIZ bu JSON formatında cavab ver:
       return null;
     };
 
-    // Groq funksiyası (İkiqat korrektor yoxlaması ilə)
+    // Groq funksiyası (Səs/xüsusi modellər xaric, yalnız mətn modelləri)
     const tryGroq = async () => {
       if (!process.env.GROQ_API_KEY) {
         groqError = "GROQ_API_KEY tapılmadı.";
@@ -108,7 +108,9 @@ YALNIZ bu JSON formatında cavab ver:
                 !id.includes("guard") &&
                 !id.includes("tts") &&
                 !id.includes("playai") &&
-                !id.includes("vision")
+                !id.includes("vision") &&
+                !id.includes("orpheus") &&
+                !id.includes("canopylabs")
             );
 
           if (liveIds.length > 0) {
@@ -149,7 +151,6 @@ YALNIZ bu JSON formatında cavab ver:
             if (content) {
               const parsed = JSON.parse(content);
               if (Array.isArray(parsed.translatedParagraphs) && parsed.translatedParagraphs.length > 0) {
-                // Korrektor keçidi
                 const proofPrompt = `Sən peşəkar ${language} dili filoloq-korrektorusan. Orijinal ("original") və ilkin tərcüməni ("draft") yoxla. Bütün qrammatik, orfoqrafik və terminoloji səhvləri düzəlt.${azRules} Massivin uzunluğu DƏQİQ ${parsed.translatedParagraphs.length} olmalıdır. YALNIZ {"corrected": [...]} JSON qaytar.`;
 
                 try {
@@ -205,7 +206,6 @@ YALNIZ bu JSON formatında cavab ver:
       return null;
     };
 
-    // Azərbaycan dili üçün əvvəl Gemini-ni yoxla (ən təmiz dil keyfiyyəti), sonra Groq
     if (isAzerbaijani) {
       const gemResult = await tryGemini();
       if (gemResult) return NextResponse.json(gemResult);
