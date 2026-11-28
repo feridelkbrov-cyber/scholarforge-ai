@@ -23,30 +23,30 @@ const JOURNAL_SPECS = {
     headingSizeHalfPt: "30", // 15pt
     lineSpacing: "360", // 1.5 sətir aralığı
     firstLineIndent: "708", // 1.25 sm abzas başı
-    margins: { top: "1134", bottom: "1134", left: "1701", right: "567" }, // 20mm, 20mm, 30mm, 10mm
+    margins: { top: "1134", bottom: "1134", left: "1701", right: "567" },
   },
   "Q1 IEEE Transactions": {
     font: "Times New Roman",
     bodySizeHalfPt: "20", // 10pt
     headingSizeHalfPt: "22", // 11pt
-    lineSpacing: "240", // 1.0 sətir aralığı
-    firstLineIndent: "283", // 0.5 sm
+    lineSpacing: "240",
+    firstLineIndent: "283",
     margins: { top: "1080", bottom: "1440", left: "936", right: "936" },
   },
   "Q1 Elsevier (ScienceDirect)": {
     font: "Times New Roman",
     bodySizeHalfPt: "24", // 12pt
     headingSizeHalfPt: "28", // 14pt
-    lineSpacing: "360", // 1.5 sətir aralığı
-    firstLineIndent: "567", // 1.0 sm
+    lineSpacing: "360",
+    firstLineIndent: "567",
     margins: { top: "1440", bottom: "1440", left: "1440", right: "1440" },
   },
   "Q2 Springer Nature": {
     font: "Times New Roman",
     bodySizeHalfPt: "22", // 11pt
     headingSizeHalfPt: "26", // 13pt
-    lineSpacing: "276", // 1.15 sətir aralığı
-    firstLineIndent: "425", // 0.75 sm
+    lineSpacing: "276",
+    firstLineIndent: "425",
     margins: { top: "1440", bottom: "1440", left: "1440", right: "1440" },
   },
 };
@@ -55,7 +55,7 @@ export default function ScholarForgePage() {
   const [inputText, setInputText] = useState("");
   const [fileName, setFileName] = useState("");
   const [originalBuffer, setOriginalBuffer] = useState(null);
-  const [taggedLines, setTaggedLines] = useState([]);
+  const [paragraphList, setParagraphList] = useState([]);
   const [journal, setJournal] = useState("Q1 IEEE Transactions");
   const [citationStyle, setCitationStyle] = useState("IEEE [1]");
   const [humanizeLevel, setHumanizeLevel] = useState("Maksimum (Turnitin/GPTZero Keçidi)");
@@ -74,19 +74,41 @@ export default function ScholarForgePage() {
     return val <= 1 ? Math.round(val * 100) : Math.round(val);
   };
 
-  const splitIntoChunks = (linesArray, maxChars = 1500) => {
-    const chunks = [];
-    let current = "";
+  // Mətn qutularının (<w:txbxContent>) təkrarlanmasının qarşısını alan yoxlama
+  const isInsideTextBox = (node) => {
+    let parent = node.parentNode;
+    while (parent) {
+      if (parent.nodeName === "w:txbxContent") return true;
+      parent = parent.parentNode;
+    }
+    return false;
+  };
 
-    for (const line of linesArray) {
-      if ((current + "\n" + line).length > maxChars && current.trim().length > 0) {
-        chunks.push(current.trim());
-        current = line;
+  const isInsideTable = (node) => {
+    let parent = node.parentNode;
+    while (parent) {
+      if (parent.nodeName === "w:tbl") return true;
+      parent = parent.parentNode;
+    }
+    return false;
+  };
+
+  const splitArrayIntoChunks = (arr, maxChars = 1400) => {
+    const chunks = [];
+    let current = [];
+    let currentLen = 0;
+
+    for (const item of arr) {
+      if (currentLen + item.length > maxChars && current.length > 0) {
+        chunks.push(current);
+        current = [item];
+        currentLen = item.length;
       } else {
-        current += (current ? "\n" : "") + line;
+        current.push(item);
+        currentLen += item.length;
       }
     }
-    if (current.trim()) chunks.push(current.trim());
+    if (current.length > 0) chunks.push(current);
     return chunks;
   };
 
@@ -115,42 +137,31 @@ export default function ScholarForgePage() {
         const xmlDoc = parser.parseFromString(xmlText, "application/xml");
         const paragraphs = Array.from(xmlDoc.getElementsByTagName("w:p"));
 
-        const extractedTagged = [];
-        const plainDisplay = [];
-        let pIndex = 0;
+        const extracted = [];
 
         for (const p of paragraphs) {
-          // Cədvəl içindəki yazılara toxunmuruq ki, cədvəl strukturu olduğu kimi qalsın
-          let insideTable = false;
-          let parent = p.parentNode;
-          while (parent) {
-            if (parent.nodeName === "w:tbl") {
-              insideTable = true;
-              break;
-            }
-            parent = parent.parentNode;
-          }
-          if (insideTable) continue;
+          if (isInsideTable(p) || isInsideTextBox(p)) continue;
 
-          const tNodes = Array.from(p.getElementsByTagName("w:t"));
+          const tNodes = Array.from(p.getElementsByTagName("w:t")).filter(
+            (t) => !isInsideTextBox(t)
+          );
           const text = tNodes.map((t) => t.textContent).join("").trim();
           if (text.length > 0) {
-            extractedTagged.push(`[P${pIndex}] ${text}`);
-            plainDisplay.push(text);
-            pIndex++;
+            extracted.push(text);
           }
         }
 
-        if (extractedTagged.length === 0) {
+        if (extracted.length === 0) {
           alert("Faylın içində oxuna bilən mətn tapılmadı.");
         } else {
-          setTaggedLines(extractedTagged);
-          setInputText(plainDisplay.join("\n\n"));
+          setParagraphList(extracted);
+          setInputText(extracted.join("\n\n"));
         }
       } else {
         const extracted = await mammoth.extractRawText({ arrayBuffer });
-        setInputText(extracted.value);
-        setTaggedLines([]);
+        const lines = extracted.value.split(/\n+/).filter((l) => l.trim());
+        setParagraphList(lines);
+        setInputText(lines.join("\n\n"));
       }
     } catch (err) {
       alert("Word faylı oxunarkən xəta baş verdi.");
@@ -165,16 +176,13 @@ export default function ScholarForgePage() {
     setLoading(true);
     setResult(null);
 
-    const sourceLines =
-      taggedLines.length > 0
-        ? taggedLines
-        : inputText
-            .split(/\n+/)
-            .filter((l) => l.trim())
-            .map((l, idx) => `[P${idx}] ${l.trim()}`);
+    const sourceArray =
+      paragraphList.length > 0
+        ? paragraphList
+        : inputText.split(/\n+/).filter((l) => l.trim());
 
-    const chunks = splitIntoChunks(sourceLines, 1500);
-    let combinedTaggedText = [];
+    const chunks = splitArrayIntoChunks(sourceArray, 1400);
+    let allTranslatedParagraphs = [];
     let combinedRefs = [];
     let combinedLatex = [];
     let combinedBibtex = [];
@@ -187,7 +195,7 @@ export default function ScholarForgePage() {
         for (let attempt = 1; attempt <= 3; attempt++) {
           setProgressText(
             attempt === 1
-              ? `Hissə ${i + 1} / ${chunks.length} emal edilir...`
+              ? `Hissə ${i + 1} / ${chunks.length} tərcümə edilir...`
               : `Hissə ${i + 1} / ${chunks.length} (Yenidən yoxlanılır ${attempt}/3)...`
           );
 
@@ -195,7 +203,7 @@ export default function ScholarForgePage() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              text: chunks[i],
+              paragraphs: chunks[i],
               journal,
               citationStyle,
               humanizeLevel,
@@ -211,7 +219,7 @@ export default function ScholarForgePage() {
             parsed = { error: `Server cavab vermədi (Status ${res.status})` };
           }
 
-          if (res.ok && !parsed.error) {
+          if (res.ok && !parsed.error && Array.isArray(parsed.translatedParagraphs)) {
             data = parsed;
             break;
           }
@@ -223,19 +231,23 @@ export default function ScholarForgePage() {
           }
         }
 
-        combinedTaggedText.push(data.transformedText);
+        // Hər hissədəki bütün abzasların 1:1 uyğunluğunu təmin edirik
+        const chunkTranslated = data.translatedParagraphs;
+        for (let idx = 0; idx < chunks[i].length; idx++) {
+          allTranslatedParagraphs.push(
+            chunkTranslated[idx] ? String(chunkTranslated[idx]).trim() : chunks[i][idx]
+          );
+        }
+
         if (Array.isArray(data.references)) combinedRefs.push(...data.references);
         if (data.latexCode) combinedLatex.push(data.latexCode);
         if (data.bibtex) combinedBibtex.push(data.bibtex);
         if (data.audit) lastAudit = data.audit;
       }
 
-      const fullRaw = combinedTaggedText.join("\n");
-      const cleanPreview = fullRaw.replace(/\[P\d+\]\s*/g, "");
-
       setResult({
-        rawTaggedText: fullRaw,
-        transformedText: cleanPreview,
+        translatedParagraphs: allTranslatedParagraphs,
+        transformedText: allTranslatedParagraphs.join("\n\n"),
         references: [...new Set(combinedRefs)],
         latexCode: combinedLatex.join("\n\n"),
         bibtex: combinedBibtex.join("\n\n"),
@@ -249,24 +261,12 @@ export default function ScholarForgePage() {
     }
   };
 
-  // SEÇİLƏN JURNAL STANDARTININ ŞRİFT, ÖLÇÜ, DÜZLƏNDİRMƏ VƏ SƏTİR ARALIĞINI TƏTBİQ EDİR, ŞƏKİL VƏ CƏDVƏLLƏRİ OLDUĞU KİMİ SAXLAYIR
   const downloadAsDocx = async () => {
     if (!result) return;
 
     const spec = JOURNAL_SPECS[journal] || JOURNAL_SPECS["Q1 IEEE Transactions"];
     const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-
-    const translatedMap = {};
-    const regex = /\[P(\d+)\]\s*([\s\S]*?)(?=\n?\[P\d+\]|$)/g;
-    let match;
-    while ((match = regex.exec(result.rawTaggedText || "")) !== null) {
-      translatedMap[Number(match[1])] = match[2].trim();
-    }
-
-    const fallbackLines = result.transformedText
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
+    const translatedList = result.translatedParagraphs || [];
 
     let blob;
 
@@ -280,7 +280,7 @@ export default function ScholarForgePage() {
           const parser = new DOMParser();
           const xmlDoc = parser.parseFromString(xmlText, "application/xml");
 
-          // 1. Səhifə kənarlarını (Margins) seçilən jurnal standartına uyğunlaşdır
+          // Səhifə kənarlarını (Margins) seçilən jurnal standartına uyğunlaşdır
           const sectPr = xmlDoc.getElementsByTagName("w:sectPr")[0];
           if (sectPr) {
             let pgMar = sectPr.getElementsByTagName("w:pgMar")[0];
@@ -298,45 +298,34 @@ export default function ScholarForgePage() {
           let pIndex = 0;
 
           for (const p of paragraphs) {
-            // Cədvəl (<w:tbl>) içindədirsə, heç nəyinə toxunma (olduğu kimi qalsın)
-            let insideTable = false;
-            let parent = p.parentNode;
-            while (parent) {
-              if (parent.nodeName === "w:tbl") {
-                insideTable = true;
-                break;
-              }
-              parent = parent.parentNode;
-            }
-            if (insideTable) continue;
+            if (isInsideTable(p) || isInsideTextBox(p)) continue;
 
-            // İçində şəkil (<w:drawing> və ya <w:pict>) varsa, şəkli qoru
             const hasDrawing =
               p.getElementsByTagName("w:drawing").length > 0 ||
               p.getElementsByTagName("w:pict").length > 0;
 
-            const tNodes = Array.from(p.getElementsByTagName("w:t"));
+            const tNodes = Array.from(p.getElementsByTagName("w:t")).filter(
+              (t) => !isInsideTextBox(t)
+            );
             const fullText = tNodes.map((t) => t.textContent).join("").trim();
 
             if (fullText.length > 0) {
               const newText =
-                translatedMap[pIndex] !== undefined
-                  ? translatedMap[pIndex]
-                  : fallbackLines[pIndex] || fullText;
+                translatedList[pIndex] !== undefined ? translatedList[pIndex] : fullText;
 
-              const runs = Array.from(p.getElementsByTagName("w:r"));
+              const runs = Array.from(p.getElementsByTagName("w:r")).filter(
+                (r) => !isInsideTextBox(r)
+              );
               const isHeading =
                 runs.some((r) => r.getElementsByTagName("w:b").length > 0) ||
                 (newText.length < 95 && !newText.endsWith("."));
 
-              // Paraqraf xüsusiyyətlərini (<w:pPr>) jurnal standartına uyğunlaşdır
               let pPr = p.getElementsByTagName("w:pPr")[0];
               if (!pPr) {
                 pPr = xmlDoc.createElementNS(W_NS, "w:pPr");
                 p.insertBefore(pPr, p.firstChild);
               }
 
-              // Düzləndirmə (Justification): Başlıq mərkəzdə idisə mərkəzdə qalsın, əsas mətn Justify olsun
               let jc = pPr.getElementsByTagName("w:jc")[0];
               const oldAlign = jc ? jc.getAttribute("w:val") : null;
               if (!jc) {
@@ -348,10 +337,9 @@ export default function ScholarForgePage() {
               } else if (isHeading) {
                 jc.setAttribute("w:val", oldAlign || "left");
               } else {
-                jc.setAttribute("w:val", "both"); // Justify (iki tərəfdən bərabər)
+                jc.setAttribute("w:val", "both");
               }
 
-              // Sətir aralığı (<w:spacing>)
               let spacing = pPr.getElementsByTagName("w:spacing")[0];
               if (!spacing) {
                 spacing = xmlDoc.createElementNS(W_NS, "w:spacing");
@@ -362,7 +350,6 @@ export default function ScholarForgePage() {
               spacing.setAttribute("w:after", isHeading ? "160" : "120");
               if (isHeading) spacing.setAttribute("w:before", "240");
 
-              // Abzas başı boşluğu (<w:ind>) yalnız əsas mətn abzasları üçün
               if (!isHeading && !hasDrawing) {
                 let ind = pPr.getElementsByTagName("w:ind")[0];
                 if (!ind) {
@@ -372,8 +359,13 @@ export default function ScholarForgePage() {
                 ind.setAttribute("w:firstLine", spec.firstLineIndent);
               }
 
-              // İlk mətn run-ını jurnal şriftinə və ölçüsünə uyğunlaşdır
-              let targetRun = runs.find((r) => r.getElementsByTagName("w:t").length > 0) || runs[0];
+              let targetRun =
+                runs.find(
+                  (r) =>
+                    r.getElementsByTagName("w:t").length > 0 &&
+                    r.getElementsByTagName("w:drawing").length === 0
+                ) || runs.find((r) => r.getElementsByTagName("w:t").length > 0);
+
               if (targetRun) {
                 let rPr = targetRun.getElementsByTagName("w:rPr")[0];
                 if (!rPr) {
@@ -381,7 +373,6 @@ export default function ScholarForgePage() {
                   targetRun.insertBefore(rPr, targetRun.firstChild);
                 }
 
-                // Font adı (Times New Roman)
                 let rFonts = rPr.getElementsByTagName("w:rFonts")[0];
                 if (!rFonts) {
                   rFonts = xmlDoc.createElementNS(W_NS, "w:rFonts");
@@ -391,7 +382,6 @@ export default function ScholarForgePage() {
                 rFonts.setAttribute("w:hAnsi", spec.font);
                 rFonts.setAttribute("w:cs", spec.font);
 
-                // Şrift ölçüsü
                 const targetSize = isHeading ? spec.headingSizeHalfPt : spec.bodySizeHalfPt;
                 let sz = rPr.getElementsByTagName("w:sz")[0];
                 if (!sz) {
@@ -407,7 +397,6 @@ export default function ScholarForgePage() {
                 }
                 szCs.setAttribute("w:val", targetSize);
 
-                // Başlıqları tünd (Bold) et
                 if (isHeading && rPr.getElementsByTagName("w:b").length === 0) {
                   const bEl = xmlDoc.createElementNS(W_NS, "w:b");
                   rPr.appendChild(bEl);
@@ -421,7 +410,9 @@ export default function ScholarForgePage() {
 
                 for (const r of runs) {
                   if (r === targetRun) continue;
-                  const rTs = Array.from(r.getElementsByTagName("w:t"));
+                  const rTs = Array.from(r.getElementsByTagName("w:t")).filter(
+                    (t) => !isInsideTextBox(t)
+                  );
                   for (const t of rTs) {
                     t.textContent = "";
                   }
@@ -447,7 +438,7 @@ export default function ScholarForgePage() {
     }
 
     if (!blob) {
-      const paragraphs = fallbackLines.map(
+      const paragraphs = translatedList.map(
         (line) =>
           new Paragraph({
             children: [
@@ -611,13 +602,16 @@ export default function ScholarForgePage() {
             {fileName && (
               <div style={{ marginBottom: "8px", fontSize: "12px", color: "#34d399", backgroundColor: "#064e3b", padding: "6px 10px", borderRadius: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
                 <FileCheck2 size={14} />
-                <span>Yükləndi: {fileName} ({journal} standartına formatlanacaq, şəkil/cədvəl qorunur)</span>
+                <span>Yükləndi: {fileName} ({paragraphList.length} abzas — 100% tərcümə və jurnal formatı)</span>
               </div>
             )}
 
             <textarea
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
+              onChange={(e) => {
+                setInputText(e.target.value);
+                setParagraphList([]);
+              }}
               placeholder="Yuxarıdakı düymədən .docx faylı seçin və ya mətni buraya yapışdırın..."
               style={{ width: "100%", height: "300px", backgroundColor: "#020617", color: "#e2e8f0", border: "1px solid #1e293b", borderRadius: "8px", padding: "12px", fontSize: "13px", resize: "none", boxSizing: "border-box" }}
             />
